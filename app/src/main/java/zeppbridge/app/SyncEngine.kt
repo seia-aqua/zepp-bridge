@@ -97,7 +97,25 @@ class SyncEngine(context: Context, private val log: (String) -> Unit) {
         val to = LocalDate.now(zone)
         val recent = zepp.readBandData(session, to.minusDays(days), to, "detail")
         val out = StringBuilder()
-        out.append("【直近${days}日】\n").append(Analysis.format(Analysis.report(recent)))
+        out.append("【直近${days}日の歩数・睡眠・心拍】\n").append(Analysis.format(Analysis.report(recent)))
+        val nowSec = System.currentTimeMillis() / 1000
+        val weights = try {
+            zepp.readWeights(session, nowSec - days * 86_400, nowSec)
+        } catch (e: ZeppException) {
+            if (e.tokenExpired) throw e
+            null
+        }
+        out.append("\n【直近${days}日の体重】\n")
+        when {
+            weights == null -> out.append("読めませんでした(体重は別の場所に保存されています)。\n")
+            weights.isEmpty() -> out.append("ありません。\n")
+            else -> {
+                val fmt = java.time.format.DateTimeFormatter.ofPattern("M/d HH:mm").withZone(zone)
+                out.append("${weights.size} 件。新しい順: ")
+                out.append(weights.take(5).joinToString { "${fmt.format(java.time.Instant.ofEpochSecond(it.first))} ${"%.1f".format(it.second)}kg" })
+                out.append("\n")
+            }
+        }
 
         // Days recorded by a real band, to compare with what this app writes. Looks back up to
         // six years in half-year steps, using the light summary query, and stops at the newest hit.

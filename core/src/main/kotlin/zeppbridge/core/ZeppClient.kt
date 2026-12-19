@@ -218,6 +218,21 @@ class ZeppClient(
         }
     }
 
+    /** Weight records (newest first), as (epoch second, kg). Read only, to show what the account holds. */
+    fun readWeights(session: ZeppSession, fromSec: Long, toSec: Long): List<Pair<Long, Double>> {
+        val url = "https://${session.host}/users/${enc(session.userId)}/members/-1/weightRecords" +
+            "?fromTime=$fromSec&toTime=$toSec&limit=200&isForward=0"
+        val res = http.request("GET", url, appHeaders + ("apptoken" to session.appToken))
+        checkAuth(res)
+        val items = parseObject(res.body)?.get("items") as? JsonArray ?: return emptyList()
+        return items.mapNotNull { e ->
+            val o = e as? JsonObject ?: return@mapNotNull null
+            val t = (o["generatedTime"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: return@mapNotNull null
+            val w = ((o["summary"] as? JsonObject)?.get("weight") as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull() ?: return@mapNotNull null
+            t to w
+        }
+    }
+
     /** Uploads one day. Returns the server's answer as text. */
     fun uploadDay(session: ZeppSession, dataJson: String, deviceId: String): String {
         val nowSec = System.currentTimeMillis() / 1000

@@ -90,7 +90,7 @@ object Analysis {
 
     fun format(reports: List<DayReport>): String = buildString {
         if (reports.isEmpty()) {
-            appendLine("この期間のデータはZeppにありませんでした。")
+            appendLine("この期間の歩数・睡眠・心拍はZeppにありません(体重は別に数えます)。")
             return@buildString
         }
         for (r in reports) {
