@@ -29,7 +29,12 @@ class SyncEngine(context: Context, private val log: (String) -> Unit) {
     /** Shows what would be sent for a day, without sending anything. */
     suspend fun preview(date: LocalDate): String {
         val day = health.readDay(date, zone, store.originPackage)
-        return describe(day) + "\n(送信データの大きさ: ${BandDataCodec.dataJson(day, store.encodeOptions()).length} 文字。まだ何も送っていません)"
+        val empty = day.totalSteps == 0 && day.sleepSessions.isEmpty() && day.heartRatePerMinute.none { it > 0 }
+        val note = if (empty) {
+            "\nHealth Connectにこの日のデータがありません。Health Syncで、Huawei HealthからHealth Connectへの同期がオンか確かめてください" +
+                (if (store.originPackage.isNotBlank()) "(提供元を ${store.originPackage} に絞っています)" else "") + "。"
+        } else ""
+        return describe(day) + note + "\n(まだ何も送っていません)"
     }
 
     /**

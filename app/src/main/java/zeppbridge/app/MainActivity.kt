@@ -330,23 +330,57 @@ class MainActivity : ComponentActivity() {
         startActivity(Intent.createChooser(send, "解析結果を共有"))
     }
 
+    /**
+     * Runs [work] off the main thread with a "working" dialog, then shows the result in a dialog,
+     * so the answer appears where the person is looking (the log at the bottom keeps a copy).
+     */
     private fun runIo(start: String, errorTitle: String? = null, work: suspend () -> String) {
         log(start)
+        val progress = AlertDialog.Builder(this)
+            .setMessage(start)
+            .setCancelable(false)
+            .show()
         lifecycleScope.launch {
+            var failed = false
             val result = try {
                 withContext(Dispatchers.IO) { work() }
             } catch (e: Exception) {
-                val msg = e.message ?: e.javaClass.simpleName
-                if (errorTitle != null) showError(errorTitle, msg)
-                "失敗しました: $msg"
+                failed = true
+                "失敗しました: ${e.message ?: e.javaClass.simpleName}"
             }
+            progress.dismiss()
             log(result)
             refreshStatus()
+            if (failed && errorTitle != null) {
+                showError(errorTitle, result.removePrefix("失敗しました: "))
+            } else {
+                showResult(if (failed) "うまくいきませんでした" else "結果", result)
+            }
         }
     }
 
+    private fun showResult(title: String, text: String) {
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val view = TextView(this).apply {
+            this.text = text
+            setTextIsSelectable(true)
+            textSize = 14f
+            setPadding(pad, pad / 2, pad, 0)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(ScrollView(this).apply { addView(view) })
+            .setPositiveButton("OK", null)
+            .setNeutralButton("共有") { _, _ ->
+                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, text.take(50_000))
+                }, "結果を共有"))
+            }
+            .show()
+    }
+
     private fun showError(title: String, message: String) {
-        log("$title: $message")
         AlertDialog.Builder(this).setTitle(title).setMessage(message).setPositiveButton("OK", null).show()
     }
 
