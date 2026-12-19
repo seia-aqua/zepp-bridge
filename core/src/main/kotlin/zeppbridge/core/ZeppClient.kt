@@ -26,6 +26,12 @@ data class ZeppSession(
     val host: String = DEFAULT_HOST,
     /** Longer-lived token used to get a new [appToken] when it runs out. */
     val loginToken: String? = null,
+    /**
+     * True when the token came from Zepp's web page (cookie) rather than an app-style sign-in.
+     * Zepp keeps one app sign-in per account, so an app-style sign-in here signs Zepp Life out;
+     * the web sign-in is how other tools read the account while the app stays signed in.
+     */
+    val web: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_HOST = "api-mifit.huami.com"
@@ -45,6 +51,9 @@ class ZeppClient(
     private val log: (String) -> Unit = {},
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+
+    private fun sessionHeaders(session: ZeppSession): Map<String, String> =
+        appHeaders + ("apptoken" to session.appToken) + (if (session.web) mapOf("appplatform" to "web") else emptyMap())
 
     private val appHeaders = mapOf(
         "user-agent" to "MiFit/6.12.0 (MCE16; Android 16; Density/1.5)",
@@ -217,7 +226,7 @@ class ZeppClient(
     fun readBandData(session: ZeppSession, from: LocalDate, to: LocalDate, queryType: String = "detail"): JsonArray {
         val url = "https://${session.host}/v1/data/band_data.json?query_type=$queryType&device_type=android_phone" +
             "&userid=${enc(session.userId)}&from_date=$from&to_date=$to"
-        val res = http.request("GET", url, appHeaders + ("apptoken" to session.appToken))
+        val res = http.request("GET", url, sessionHeaders(session))
         checkAuth(res)
         val obj = parseObject(res.body) ?: throw ZeppException("読み取りの応答が読めませんでした(HTTP ${res.status})。", res.status)
         val data = obj["data"] ?: return JsonArray(emptyList())
@@ -236,7 +245,7 @@ class ZeppClient(
     fun readWeights(session: ZeppSession, fromSec: Long, toSec: Long): List<Pair<Long, Double>> {
         val url = "https://${session.host}/users/${enc(session.userId)}/members/-1/weightRecords" +
             "?fromTime=$fromSec&toTime=$toSec&limit=200&isForward=0"
-        val res = http.request("GET", url, appHeaders + ("apptoken" to session.appToken))
+        val res = http.request("GET", url, sessionHeaders(session))
         checkAuth(res)
         val items = parseObject(res.body)?.get("items") as? JsonArray ?: return emptyList()
         return items.mapNotNull { e ->
@@ -253,7 +262,7 @@ class ZeppClient(
         val res = http.request(
             method = "POST",
             url = "https://${session.host}/v1/data/band_data.json?t=${System.currentTimeMillis()}",
-            headers = appHeaders + mapOf("content-type" to FORM, "apptoken" to session.appToken),
+            headers = sessionHeaders(session) + ("content-type" to FORM),
             body = form(
                 "userid" to session.userId,
                 "last_sync_data_time" to nowSec.toString(),
@@ -292,7 +301,8 @@ class ZeppClient(
     private fun checkAuth(res: HttpResponse) {
         if (res.status == 401 || res.status == 403) {
             throw ZeppException(
-                "Zeppのサインインが切れました(HTTP ${res.status}: ${res.body.take(160).ifBlank { "本文なし" }})。",
+                "Zeppのサインインが切れました(HTTP ${res.status}: ${res.body.take(160).ifBlank { "本文なし" }})。" +
+                    "Zepp Lifeでサインインすると、こちらのサインインは切れます。",
                 res.status,
                 tokenExpired = true,
             )

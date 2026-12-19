@@ -115,11 +115,14 @@ class MainActivity : ComponentActivity() {
         col.addView(status)
 
         section("1. Zepp Lifeにサインイン")
-        col.addView(TextView(this).apply { text = "Zepp Lifeに入るときと同じ方法を選んでください。" })
-        button("Xiaomiアカウントでサインイン") { webLoginLauncher.launch(WebLoginActivity.intent(this, WebLoginActivity.MODE_XIAOMI)) }
+        col.addView(TextView(this).apply {
+            text = "Zeppはアプリでのサインインを1か所にしか許さないので、下の3つのボタンでサインインするとZepp Lifeが切れます。" +
+                "一番上の「Zeppのページで」はWebとしてのサインインなので、Zepp Lifeと同時に使えるはずです(試験中)。"
+        })
+        button("Zeppのページでサインイン(Zepp Lifeと同時に使える見込み)") { webLoginLauncher.launch(WebLoginActivity.intent(this, WebLoginActivity.MODE_ZEPP)) }
+        button("Xiaomiアカウントでサインイン(Zepp Lifeが切れる)") { webLoginLauncher.launch(WebLoginActivity.intent(this, WebLoginActivity.MODE_XIAOMI)) }
         button("Googleで入る(Chromeを使う)") { showGoogleSteps() }
-        button("Zeppのメールか電話番号でサインイン") { showPasswordLogin() }
-        button("Zeppのページでサインイン(上で入れないとき)") { webLoginLauncher.launch(WebLoginActivity.intent(this, WebLoginActivity.MODE_ZEPP)) }
+        button("Zeppのメールか電話番号でサインイン(Zepp Lifeが切れる)") { showPasswordLogin() }
         button("サインアウト") {
             store.session = null
             store.autoSync = false
@@ -199,7 +202,7 @@ class MainActivity : ComponentActivity() {
 
     private fun refreshStatus() {
         val session = store.session
-        val zepp = if (session == null) "Zepp: 未サインイン" else "Zepp: サインイン済み (ID ${session.userId} / ${session.host})"
+        val zepp = if (session == null) "Zepp: 未サインイン" else "Zepp: サインイン済み (ID ${session.userId} / ${session.host} / ${if (session.web) "Webとして" else "アプリとして"})"
         val hc = if (!health.isAvailable()) "Health Connect: 使えません(インストールか更新が必要)" else "Health Connect: 使えます"
         status.text = "$zepp\n$hc\n提供元: ${store.originPackage.ifBlank { "すべて" }}"
         autoButton.text = if (store.autoSync) "自動同期をオフにする(今はオン・6時間ごと)" else "自動同期をオンにする(今はオフ)"
@@ -252,7 +255,7 @@ class MainActivity : ComponentActivity() {
                 withContext(Dispatchers.Main) { askUserId(token, host) }
                 "ユーザーIDが自動で分かりませんでした。Zepp Lifeのプロフィールに出ている数字のIDを入れてください。"
             } else {
-                store.session = ZeppSession(token, uid, host)
+                store.session = ZeppSession(token, uid, host, web = true)
                 "サインインしました(ID $uid)。"
             }
         }
@@ -266,7 +269,7 @@ class MainActivity : ComponentActivity() {
             .setPositiveButton("保存") { _, _ ->
                 val uid = input.text.toString().trim()
                 if (uid.isNotEmpty()) {
-                    store.session = ZeppSession(token, uid, host)
+                    store.session = ZeppSession(token, uid, host, web = true)
                     log("サインインしました(ID $uid)。")
                     refreshStatus()
                 }

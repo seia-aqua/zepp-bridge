@@ -41,7 +41,7 @@ class WebLoginActivity : Activity() {
             text = if (mode == MODE_XIAOMI) {
                 "Zepp Lifeとつないだ Xiaomi アカウントでサインインしてください。終わると自動でアプリに戻ります。"
             } else {
-                "Zepp Lifeと同じアカウントでサインインしてください。終わると自動で戻ります。戻らないときは下のボタンを押してください。"
+                "Zepp Lifeと同じアカウントでサインインしてください。Xiaomiで入っている場合は、ページの中のXiaomiのボタンを選んでください。終わると自動で戻ります。戻らないときは下のボタンを押してください。"
             }
             setPadding(24, 16, 24, 8)
         }
