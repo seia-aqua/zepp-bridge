@@ -28,7 +28,7 @@ import zeppbridge.core.ZeppClient
  */
 class WebLoginActivity : Activity() {
     private lateinit var web: WebView
-    private lateinit var hint: TextView
+    private lateinit var hintView: TextView
     private var mode = MODE_ZEPP
     private var finished = false
 
@@ -37,7 +37,7 @@ class WebLoginActivity : Activity() {
         super.onCreate(savedInstanceState)
         mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_ZEPP
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        hint = TextView(this).apply {
+        hintView = TextView(this).apply {
             text = if (mode == MODE_XIAOMI) {
                 "Zepp Lifeとつないだ Xiaomi アカウントでサインインしてください。終わると自動でアプリに戻ります。"
             } else {
@@ -45,11 +45,11 @@ class WebLoginActivity : Activity() {
             }
             setPadding(24, 16, 24, 8)
         }
-        root.addView(hint)
+        root.addView(hintView)
         if (mode == MODE_ZEPP) {
             root.addView(Button(this).apply {
                 text = "サインインが終わった"
-                setOnClickListener { if (!tryCookies()) hint.text = "まだトークンが見つかりません。ページでサインインを終えてからもう一度押してください。" }
+                setOnClickListener { if (!tryCookies()) hintView.text = "まだトークンが見つかりません。ページでサインインを終えてからもう一度押してください。" }
             })
         }
         root.addView(Button(this).apply {
@@ -72,13 +72,13 @@ class WebLoginActivity : Activity() {
             override fun onPageFinished(view: WebView, url: String) {
                 if (mode == MODE_ZEPP) tryCookies()
                 if (url.contains("accounts.google.com")) {
-                    hint.text = "Googleはこの画面でのサインインを受け付けません。前の画面の「Googleで入る(Chromeを使う)」を使ってください。"
+                    hintView.text = "Googleはこの画面でのサインインを受け付けません。前の画面の「Googleで入る(Chromeを使う)」を使ってください。"
                 }
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame && !finished && !request.url.toString().startsWith(ZeppClient.XIAOMI_REDIRECT)) {
-                    hint.text = "ページを開けませんでした(${error.description})。通信を確かめて、やり直してください。"
+                    hintView.text = "ページを開けませんでした(${error.description})。通信を確かめて、やり直してください。"
                 }
             }
         }
