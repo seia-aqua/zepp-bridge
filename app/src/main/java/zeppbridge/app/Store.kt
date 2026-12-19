@@ -56,6 +56,11 @@ class Store(context: Context) {
         get() = prefs.getInt("goal", 8000)
         set(v) = prefs.edit().putInt("goal", v.coerceIn(1000, 100000)).apply()
 
+    /** Stride in cm. 0 = use the distance from Health Connect; otherwise distance = steps × stride. */
+    var strideCm: Int
+        get() = prefs.getInt("stride_cm", 0)
+        set(v) = prefs.edit().putInt("stride_cm", if (v <= 0) 0 else v.coerceIn(30, 150)).apply()
+
     var sleepInMinuteData: Boolean
         get() = prefs.getBoolean("sleep_minutes", true)
         set(v) = prefs.edit().putBoolean("sleep_minutes", v).apply()

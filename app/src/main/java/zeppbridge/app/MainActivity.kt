@@ -155,6 +155,7 @@ class MainActivity : ComponentActivity() {
         val origin = labeled(col, "読み取る提供元(パッケージ名、空欄なら全部)", store.originPackage)
         val days = labeled(col, "さかのぼる日数(1〜7)", store.daysBack.toString(), InputType.TYPE_CLASS_NUMBER)
         val goal = labeled(col, "1日の歩数目標", store.stepGoal.toString(), InputType.TYPE_CLASS_NUMBER)
+        val stride = labeled(col, "歩幅(cm)。空欄ならHealth Connectの距離を使う", if (store.strideCm > 0) store.strideCm.toString() else "", InputType.TYPE_CLASS_NUMBER)
         val host = labeled(col, "Zeppのサーバー(空欄なら自動)", store.hostOverride)
         val sleepMinutes = CheckBox(this).apply {
             text = "睡眠を分ごとのデータにも書く(推定の形式)"
@@ -165,6 +166,7 @@ class MainActivity : ComponentActivity() {
             store.originPackage = origin.text.toString()
             store.daysBack = days.text.toString().toIntOrNull() ?: 3
             store.stepGoal = goal.text.toString().toIntOrNull() ?: 8000
+            store.strideCm = stride.text.toString().toIntOrNull() ?: 0
             store.hostOverride = host.text.toString()
             store.sleepInMinuteData = sleepMinutes.isChecked
             log("設定を保存しました。")

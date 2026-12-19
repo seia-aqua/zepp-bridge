@@ -67,6 +67,14 @@ class HealthReader(private val context: Context) {
         return DayBuilder.build(date, zone, steps, distance, calories, hr, resting, sleep, Instant.now())
     }
 
+    /** The distance records of a day, as written in Health Connect, for checking. */
+    suspend fun distanceRecords(date: LocalDate, zone: ZoneId, originPackage: String): List<Triple<Instant, Instant, Double>> {
+        val start = date.atStartOfDay(zone).toInstant()
+        val end = date.plusDays(1).atStartOfDay(zone).toInstant()
+        val origins = if (originPackage.isBlank()) emptySet() else setOf(DataOrigin(originPackage))
+        return readAll(DistanceRecord::class, start, end, origins).map { Triple(it.startTime, it.endTime, it.distance.inMeters) }
+    }
+
     /** Which apps wrote data in the last week, with a record count, so the person can pick the source. */
     suspend fun recentOrigins(zone: ZoneId): Map<String, Int> {
         val end = Instant.now()

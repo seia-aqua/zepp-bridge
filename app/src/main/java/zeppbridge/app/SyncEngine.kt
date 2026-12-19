@@ -27,14 +27,34 @@ class SyncEngine(context: Context, private val log: (String) -> Unit) {
     }
 
     /** Shows what would be sent for a day, without sending anything. */
-    suspend fun preview(date: LocalDate): String {
+    /** Reads a day and applies the distance setting. */
+    private suspend fun readDay(date: LocalDate): DayInput {
         val day = health.readDay(date, zone, store.originPackage)
+        val stride = store.strideCm
+        return if (stride > 0) day.copy(distanceMeters = Math.round(day.totalSteps * stride / 100.0).toInt()) else day
+    }
+
+    suspend fun preview(date: LocalDate): String {
+        val day = readDay(date)
+        val raw = health.distanceRecords(date, zone, store.originPackage)
+        val hcMeters = raw.sumOf { it.third }
+        val hm = DateTimeFormatter.ofPattern("HH:mm").withZone(zone)
+        val distNote = buildString {
+            append("\n\n距離の内訳: Health Connectの記録 ${raw.size} 件、合計 ${Math.round(hcMeters)}m")
+            if (raw.isNotEmpty()) {
+                append(" (")
+                append(raw.take(8).joinToString { "${hm.format(it.first)}〜${hm.format(it.second)} ${Math.round(it.third)}m" })
+                if (raw.size > 8) append(" ほか")
+                append(")")
+            }
+            append(if (store.strideCm > 0) "。設定の歩幅 ${store.strideCm}cm で計算して ${day.distanceMeters}m を送ります。" else "。今はこの値を送ります。設定で歩幅を入れると、歩数から計算した距離を送ります。")
+        }
         val empty = day.totalSteps == 0 && day.sleepSessions.isEmpty() && day.heartRatePerMinute.none { it > 0 }
         val note = if (empty) {
             "\nHealth Connectにこの日のデータがありません。Health Syncで、Huawei HealthからHealth Connectへの同期がオンか確かめてください" +
                 (if (store.originPackage.isNotBlank()) "(提供元を ${store.originPackage} に絞っています)" else "") + "。"
         } else ""
-        return describe(day) + note + "\n(まだ何も送っていません)"
+        return describe(day) + note + distNote + "\n(まだ何も送っていません)"
     }
 
     /**
@@ -51,7 +71,7 @@ class SyncEngine(context: Context, private val log: (String) -> Unit) {
         for ((i, date) in dates.withIndex()) {
             if (i > 0) delay(2_000) // stay gentle with Zepp's servers
             try {
-                val day = health.readDay(date, zone, store.originPackage)
+                val day = readDay(date)
                 if (day.totalSteps == 0 && day.sleepSessions.isEmpty() && day.heartRatePerMinute.none { it > 0 }) {
                     log("$date: Health Connectにデータがないのでとばしました。")
                     continue
