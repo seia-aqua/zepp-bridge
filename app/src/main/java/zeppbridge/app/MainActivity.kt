@@ -135,7 +135,7 @@ class MainActivity : ComponentActivity() {
         section("3. 送る前に確かめる")
         button("昨日のデータを見る(送らない)") { runIo("読み込み中…") { SyncEngine(this, ::logFromIo).preview(LocalDate.now().minusDays(1)) } }
         button("昨日の分だけ送る(テスト)") { confirmTestSend() }
-        button("Zeppに入っているデータを解析(30日)") {
+        button("Zeppに入っているデータを解析(直近30日と昔のバンドの記録)") {
             runIo("Zeppから読み込み中…") {
                 SyncEngine(this, ::logFromIo).analyse().also { lastAnalysis = it }
             }

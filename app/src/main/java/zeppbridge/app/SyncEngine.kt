@@ -90,8 +90,42 @@ class SyncEngine(context: Context, private val log: (String) -> Unit) {
     suspend fun analyse(days: Long = 30): String {
         val session = store.session ?: return "Zeppにサインインしていません。"
         val to = LocalDate.now(zone)
-        val data = zepp.readBandData(session, to.minusDays(days), to, "detail")
-        return Analysis.format(Analysis.report(data))
+        val recent = zepp.readBandData(session, to.minusDays(days), to, "detail")
+        val out = StringBuilder()
+        out.append("【直近${days}日】\n").append(Analysis.format(Analysis.report(recent)))
+
+        // Days recorded by a real band, to compare with what this app writes. Looks back up to
+        // six years in half-year steps, using the light summary query, and stops at the newest hit.
+        val bandDays = ArrayList<LocalDate>()
+        var end = to.minusDays(days + 1)
+        var steps = 0
+        while (bandDays.isEmpty() && steps < 12) {
+            val start = end.minusDays(181)
+            val rows = try {
+                zepp.readBandData(session, start, end, "summary")
+            } catch (e: ZeppException) {
+                if (e.tokenExpired) throw e
+                log("過去データの検索で失敗 ($start〜$end): ${e.message}"); break
+            }
+            for (r in Analysis.report(rows)) {
+                if (r.sleepStages.isNotEmpty()) runCatching { LocalDate.parse(r.date) }.getOrNull()?.let { bandDays += it }
+            }
+            end = start.minusDays(1)
+            steps++
+            delay(1_000)
+        }
+        if (bandDays.isEmpty()) {
+            out.append("\n【昔のバンドの記録】\n睡眠の段階が入った日は見つかりませんでした(6年前まで)。\n")
+        } else {
+            val picks = bandDays.sortedDescending().take(3)
+            out.append("\n【昔のバンドの記録(睡眠のある日 ${bandDays.size} 日のうち新しい3日)】\n")
+            for (d in picks) {
+                val rows = zepp.readBandData(session, d, d, "detail")
+                out.append(Analysis.format(Analysis.report(rows)))
+                delay(1_000)
+            }
+        }
+        return out.toString()
     }
 
     private fun zeppSteps(date: LocalDate): Int? {
