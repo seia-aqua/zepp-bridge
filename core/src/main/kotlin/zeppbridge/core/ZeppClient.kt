@@ -24,6 +24,8 @@ data class ZeppSession(
     val userId: String,
     /** Data host, for example api-mifit.huami.com. */
     val host: String = DEFAULT_HOST,
+    /** Longer-lived token used to get a new [appToken] when it runs out. */
+    val loginToken: String? = null,
 ) {
     companion object {
         const val DEFAULT_HOST = "api-mifit.huami.com"
@@ -120,7 +122,7 @@ class ZeppClient(
                 val appToken = tokenInfo.str("app_token") ?: fetchAppToken(tokenInfo.str("login_token"))
                 val host = pickHost(obj)
                 log("サインイン成功 (third_name=$third, host=$host)")
-                return ZeppSession(appToken = appToken, userId = userId, host = host)
+                return ZeppSession(appToken = appToken, userId = userId, host = host, loginToken = tokenInfo.str("login_token"))
             }
             lastError = "HTTP ${step2.status} ${obj?.str("error_code") ?: ""}".trim()
             log("サインイン手順2が失敗: $lastError (third_name=$third)")
@@ -170,7 +172,18 @@ class ZeppClient(
         val appToken = tokenInfo.str("app_token") ?: fetchAppToken(tokenInfo.str("login_token"))
         val host = pickHost(obj)
         log("Xiaomiでサインイン成功 (host=$host)")
-        return ZeppSession(appToken = appToken, userId = userId, host = host)
+        return ZeppSession(appToken = appToken, userId = userId, host = host, loginToken = tokenInfo.str("login_token"))
+    }
+
+    /** Gets a new app token with the session's login token. Returns null when that is not possible. */
+    fun refresh(session: ZeppSession): ZeppSession? {
+        val lt = session.loginToken ?: return null
+        return try {
+            session.copy(appToken = fetchAppToken(lt)).also { log("Zeppのトークンを更新しました。") }
+        } catch (e: ZeppException) {
+            log("トークンの更新に失敗: ${e.message}")
+            null
+        }
     }
 
     private fun fetchAppToken(loginToken: String?): String {
@@ -183,6 +196,7 @@ class ZeppClient(
             )
             val token = (parseObject(res.body)?.get("token_info") as? JsonObject)?.str("app_token")
             if (res.status == 200 && token != null) return token
+            log("app_tokens ($host): HTTP ${res.status} ${res.body.take(120)}")
         }
         throw ZeppException("アプリ用トークンを取得できませんでした。")
     }
@@ -277,7 +291,11 @@ class ZeppClient(
 
     private fun checkAuth(res: HttpResponse) {
         if (res.status == 401 || res.status == 403) {
-            throw ZeppException("Zeppのサインインが切れました。もう一度サインインしてください。", res.status, tokenExpired = true)
+            throw ZeppException(
+                "Zeppのサインインが切れました(HTTP ${res.status}: ${res.body.take(160).ifBlank { "本文なし" }})。",
+                res.status,
+                tokenExpired = true,
+            )
         }
     }
 

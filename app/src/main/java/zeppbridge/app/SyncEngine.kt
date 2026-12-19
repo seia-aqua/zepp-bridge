@@ -63,50 +63,64 @@ class SyncEngine(context: Context, private val log: (String) -> Unit) {
      * and a higher count there may come from a real Xiaomi band).
      */
     suspend fun sync(dates: List<LocalDate>, force: Boolean = false): Boolean {
-        val session = store.session ?: run {
+        var session = store.session ?: run {
             log("Zeppにサインインしていません。")
             return false
         }
+        var refreshed = false
         var allOk = true
-        for ((i, date) in dates.withIndex()) {
+        var i = 0
+        while (i < dates.size) {
+            val date = dates[i]
             if (i > 0) delay(2_000) // stay gentle with Zepp's servers
             try {
                 val day = readDay(date)
                 if (day.totalSteps == 0 && day.sleepSessions.isEmpty() && day.heartRatePerMinute.none { it > 0 }) {
                     log("$date: Health Connectにデータがないのでとばしました。")
-                    continue
+                    i++; continue
                 }
                 val options = store.encodeOptions()
                 val payload = BandDataCodec.dataJson(day, options)
                 val fp = payload.hashCode()
                 if (!force && store.sentFingerprint(date.toString()) == fp) {
                     log("$date: 前回送った内容と同じなのでとばしました。")
-                    continue
+                    i++; continue
                 }
-                val existing = zeppSteps(date)
+                val existing = zeppSteps(session, date)
                 if (existing != null && existing > day.totalSteps) {
                     log("$date: Zeppにはすでに $existing 歩あり、送る ${day.totalSteps} 歩より多いのでとばしました。")
-                    continue
+                    i++; continue
                 }
                 log("$date: ${session.host} に送信します(歩数 ${day.totalSteps}、データ ${payload.length} 文字)。")
-                zepp.uploadDay(session, payload, options.deviceId)
+                val answer = zepp.uploadDay(session, payload, options.deviceId)
                 store.setSentFingerprint(date.toString(), fp)
-                val after = zeppSteps(date)
-                log("$date: 送りました。${describe(day)} / Zeppで読み直した歩数: ${after ?: "読めず"}")
+                val after = zeppSteps(session, date)
+                log("$date: 送りました(Zeppの返事: $answer)。${describe(day)} / Zeppで読み直した歩数: ${after ?: "読めず"}")
+                i++
             } catch (e: ZeppException) {
-                allOk = false
                 log("$date: ${e.message}")
                 if (e.tokenExpired) {
+                    val renewed = if (refreshed) null else zepp.refresh(session)
+                    refreshed = true
+                    if (renewed != null) {
+                        session = renewed
+                        store.session = renewed
+                        log("$date: 新しいトークンでやり直します。")
+                        continue // same date again
+                    }
                     store.lastStatus = "Zeppのサインインが切れました。アプリでもう一度サインインしてください。"
+                    log(if (session.loginToken == null) "このサインインには更新用のトークンがないので、もう一度サインインが必要です。" else "トークンを更新できませんでした。もう一度サインインしてください。")
                     return false
                 }
-            } catch (e: SecurityException) {
                 allOk = false
+                i++
+            } catch (e: SecurityException) {
                 log("$date: Health Connectの読み取りが許可されていません(${e.message})。")
                 return false
             } catch (e: Exception) {
                 allOk = false
                 log("$date: 失敗しました(${e.javaClass.simpleName}: ${e.message})。${e.stackTrace.take(3).joinToString(" < ") { "${it.fileName}:${it.lineNumber}" }}")
+                i++
             }
         }
         return allOk
@@ -172,8 +186,7 @@ class SyncEngine(context: Context, private val log: (String) -> Unit) {
         return out.toString()
     }
 
-    private fun zeppSteps(date: LocalDate): Int? {
-        val session = store.session ?: return null
+    private fun zeppSteps(session: zeppbridge.core.ZeppSession, date: LocalDate): Int? {
         return try {
             val data = zepp.readBandData(session, date, date, "summary")
             val day = data.firstOrNull() as? JsonObject ?: return null

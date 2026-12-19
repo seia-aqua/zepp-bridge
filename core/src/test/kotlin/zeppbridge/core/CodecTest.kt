@@ -168,7 +168,7 @@ class CodecTest {
         }
         val client = ZeppClient(fake)
         val session = client.login("someone@example.com", "pw")
-        assertEquals(ZeppSession("APP", "9876", "api-mifit-us2.huami.com"), session)
+        assertEquals(ZeppSession("APP", "9876", "api-mifit-us2.huami.com", "L"), session)
         client.uploadDay(session, BandDataCodec.dataJson(sampleDay(), EncodeOptions()), "0000000000000000")
         assertTrue(calls.last().startsWith("POST https://api-mifit-us2.huami.com/v1/data/band_data.json"))
     }
@@ -183,7 +183,7 @@ class CodecTest {
             }
         }
         val session = ZeppClient(fake).loginWithXiaomiCode("CODE9")
-        assertEquals(ZeppSession("APP2", "555", ZeppSession.DEFAULT_HOST), session)
+        assertEquals(ZeppSession("APP2", "555", ZeppSession.DEFAULT_HOST, "L"), session)
         assertEquals("xiaomi-hm-mifit", form["third_name"])
         assertEquals("request_token", form["grant_type"])
         assertEquals("CODE9", form["code"])
@@ -206,5 +206,18 @@ class CodecTest {
         assertEquals(1342, stages[0]["start"]!!.jsonPrimitive.int)
         assertEquals(1354, stages[0]["stop"]!!.jsonPrimitive.int)
         assertEquals(1355, stages[1]["start"]!!.jsonPrimitive.int)
+    }
+
+    @Test
+    fun expiredTokenIsRefreshedWithTheLoginToken() {
+        val fake = object : HttpTransport {
+            override fun request(method: String, url: String, headers: Map<String, String>, body: String?, followRedirects: Boolean): HttpResponse =
+                if (url.contains("/v1/client/app_tokens") && url.contains("login_token=LT")) {
+                    HttpResponse(200, emptyMap(), """{"token_info":{"app_token":"NEW"}}""")
+                } else HttpResponse(404, emptyMap(), "")
+        }
+        val s = ZeppClient(fake).refresh(ZeppSession("OLD", "1", ZeppSession.DEFAULT_HOST, "LT"))
+        assertEquals("NEW", s?.appToken)
+        assertEquals(null, ZeppClient(fake).refresh(ZeppSession("OLD", "1")))
     }
 }
