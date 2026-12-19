@@ -18,11 +18,10 @@ jobs:
       - name: Test the data format code
         run: ./gradlew --no-daemon :core:test
       - name: Build debug APK
-        # Tries the default library versions first, then two fallbacks.
+        # Tries the default library versions first, then an older Health Connect library.
         run: |
           ./gradlew --no-daemon :app:assembleDebug \
-          || ./gradlew --no-daemon :app:assembleDebug -PcompileSdkVersion=36 -Pandroid.suppressUnsupportedCompileSdk=36 \
-          || ./gradlew --no-daemon :app:assembleDebug -PhcVersion=1.1.0-alpha12
+          || ./gradlew --no-daemon :app:assembleDebug -PhcVersion=1.1.0-alpha12 -PcompileSdkVersion=35
       - uses: actions/upload-artifact@v4
         with:
           name: zepp-bridge-apk

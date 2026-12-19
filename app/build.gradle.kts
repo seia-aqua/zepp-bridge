@@ -7,7 +7,7 @@ plugins {
 
 // Health Connect library version. If the build cannot find it, pass for example -PhcVersion=1.1.0-alpha12.
 val hcVersion = providers.gradleProperty("hcVersion").getOrElse("1.1.0")
-val sdk = providers.gradleProperty("compileSdkVersion").getOrElse("35").toInt()
+val sdk = providers.gradleProperty("compileSdkVersion").getOrElse("36").toInt()
 
 android {
     namespace = "zeppbridge.app"
@@ -19,6 +19,17 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+    }
+
+    // A fixed debug key, so a newer APK installs over the old one and keeps the sign-in and settings.
+    // It only signs this personal debug build; it protects nothing.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     buildTypes {
