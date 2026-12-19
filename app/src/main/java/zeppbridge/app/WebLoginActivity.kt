@@ -43,6 +43,7 @@ class WebLoginActivity : Activity() {
         root.addView(hint)
         root.addView(done)
         root.addView(web, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.padForSystemBars()
         setContentView(root)
         web.loadUrl(START_URL)
     }

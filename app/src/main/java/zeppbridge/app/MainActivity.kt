@@ -73,6 +73,11 @@ class MainActivity : ComponentActivity() {
             col.addView(this)
         }
 
+        col.addView(TextView(this).apply {
+            text = getString(R.string.app_name)
+            textSize = 22f
+            setPadding(0, 0, 0, pad / 2)
+        })
         status = TextView(this).apply { textSize = 14f }
         col.addView(status)
 
@@ -137,7 +142,9 @@ class MainActivity : ComponentActivity() {
         }
         col.addView(logView)
 
-        setContentView(ScrollView(this).apply { addView(col) })
+        val scroll = ScrollView(this).apply { addView(col) }
+        scroll.padForSystemBars()
+        setContentView(scroll)
     }
 
     private fun labeled(parent: LinearLayout, label: String, value: String, type: Int = InputType.TYPE_CLASS_TEXT): EditText {

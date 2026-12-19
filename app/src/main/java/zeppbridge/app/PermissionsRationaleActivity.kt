@@ -22,6 +22,8 @@ class PermissionsRationaleActivity : Activity() {
                 このスマホとZeppのサーバー以外には送りません。
             """.trimIndent()
         }
-        setContentView(ScrollView(this).apply { addView(text) })
+        val scroll = ScrollView(this).apply { addView(text) }
+        scroll.padForSystemBars()
+        setContentView(scroll)
     }
 }
