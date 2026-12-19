@@ -44,9 +44,12 @@ Android Studio か GitHub Actions で作れます。
 
 1. Health Sync で、Huawei Health → Health Connect の向きに、歩数・睡眠・心拍の同期をオンにする。
 2. APK を入れて Zepp Bridge を開く。
-3. 「Zepp Lifeにサインイン」。メールか電話番号なら上のボタン、Xiaomi アカウントなら「Zeppのページでサインイン」。
-   Google でサインインしている場合: Zepp のアカウントにメールを登録してパスワードを設定し、メールでサインインします
-   (Google はアプリ内の画面でのサインインを断るため)。パスワードはアプリに保存しません。残すのは Zepp のトークンだけで、スマホのキーストアで暗号化します。
+3. 「Zepp Lifeにサインイン」。Zepp Life に入るときと同じ方法を選ぶ。
+   - Xiaomi アカウント: 「Xiaomiアカウントでサインイン」。Zepp Life 自身と同じ Xiaomi の入口(xiaomi-hm-mifit)を使います。
+   - Google: 「Googleで入る(Chromeを使う)」。Google はアプリ内の画面でのサインインを断るので、Chrome でサインインして
+     ブックマークに入れた短いコードでアプリに渡します(Gadgetbridge が Zepp の鍵を取り出すのと同じ Cookie を読みます)。
+   - Zepp 独自のメール・電話番号: 「Zeppのメールか電話番号でサインイン」。
+   パスワードはアプリに保存しません。残すのは Zepp のトークンだけで、スマホのキーストアで暗号化します。
 4. 「読み取りを許可する」で Health Connect の許可を出す(バックグラウンド読み取りも)。
 5. 「データの提供元を調べる」で、Health Sync(nl.appyhapps.healthsync)が出ているか見る。
 6. 「昨日のデータを見る」で中身を確かめてから、「昨日の分だけ送る(テスト)」。

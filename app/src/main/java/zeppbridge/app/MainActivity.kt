@@ -38,13 +38,21 @@ class MainActivity : ComponentActivity() {
     }
 
     private val webLoginLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val token = result.data?.getStringExtra(WebLoginActivity.EXTRA_TOKEN)
-        if (token == null) {
-            log("Webサインインは途中で閉じられました。")
-            return@registerForActivityResult
+        val data = result.data
+        val xiaomiCode = data?.getStringExtra(WebLoginActivity.EXTRA_XIAOMI_CODE)
+        val token = data?.getStringExtra(WebLoginActivity.EXTRA_TOKEN)
+        when {
+            xiaomiCode != null -> runIo("XiaomiのサインインをZeppに渡しています…", errorTitle = "Xiaomiでのサインインに失敗") {
+                val session = ZeppClient(log = ::logFromIo).loginWithXiaomiCode(xiaomiCode)
+                store.session = session
+                "サインインしました(ID ${session.userId})。"
+            }
+            token != null -> finishWebLogin(token, data.getStringExtra(WebLoginActivity.EXTRA_USER_ID))
+            else -> {
+                val why = data?.getStringExtra(WebLoginActivity.EXTRA_ERROR) ?: "サインインの画面が途中で閉じられました。"
+                showError("サインインできませんでした", why)
+            }
         }
-        val uid = result.data?.getStringExtra(WebLoginActivity.EXTRA_USER_ID)
-        finishWebLogin(token, uid)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -54,6 +62,31 @@ class MainActivity : ComponentActivity() {
         buildUi()
         refreshStatus()
         if (store.lastStatus.isNotBlank()) log("前回: ${store.lastStatus}")
+        handleHandOff(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleHandOff(intent)
+    }
+
+    /** zeppbridge://login?t=APP_TOKEN&u=USER_ID, sent from Chrome after a Google sign-in. */
+    private fun handleHandOff(intent: Intent?) {
+        val uri = intent?.data ?: return
+        if (uri.scheme != "zeppbridge" || uri.host != "login") return
+        intent.data = null
+        val token = uri.getQueryParameter("t")?.trim().orEmpty()
+        val uid = uri.getQueryParameter("u")?.trim().orEmpty()
+        if (token.isEmpty() || token == "undefined") {
+            showError("受け取れませんでした", "Chromeからトークンが届きませんでした。Zeppのページでサインインを終えてから、もう一度試してください。")
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Chromeからのサインインを使いますか?")
+            .setMessage("Zeppのサインイン情報が届きました" + (if (uid.isNotEmpty()) "(ID $uid)" else "") + "。自分で操作して届いたものなら「使う」を押してください。")
+            .setPositiveButton("使う") { _, _ -> finishWebLogin(token, uid.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }) }
+            .setNegativeButton("使わない", null)
+            .show()
     }
 
     private fun buildUi() {
@@ -82,8 +115,11 @@ class MainActivity : ComponentActivity() {
         col.addView(status)
 
         section("1. Zepp Lifeにサインイン")
-        button("メールか電話番号でサインイン") { showPasswordLogin() }
-        button("Zeppのページでサインイン(Xiaomiアカウント用、Googleは不可)") { webLoginLauncher.launch(Intent(this, WebLoginActivity::class.java)) }
+        col.addView(TextView(this).apply { text = "Zepp Lifeに入るときと同じ方法を選んでください。" })
+        button("Xiaomiアカウントでサインイン") { webLoginLauncher.launch(WebLoginActivity.intent(this, WebLoginActivity.MODE_XIAOMI)) }
+        button("Googleで入る(Chromeを使う)") { showGoogleSteps() }
+        button("Zeppのメールか電話番号でサインイン") { showPasswordLogin() }
+        button("Zeppのページでサインイン(上で入れないとき)") { webLoginLauncher.launch(WebLoginActivity.intent(this, WebLoginActivity.MODE_ZEPP)) }
         button("サインアウト") {
             store.session = null
             store.autoSync = false
@@ -187,14 +223,14 @@ class MainActivity : ComponentActivity() {
         val password = EditText(this).apply { hint = "パスワード"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
         box.addView(account)
         box.addView(password)
-        box.addView(TextView(this).apply { text = "パスワードはZeppのサインイン用サーバーにだけ送り、アプリには保存しません。" })
+        box.addView(TextView(this).apply { text = "Zepp独自のアカウント用です。XiaomiやGoogleのパスワードでは入れません。パスワードはZeppのサインイン用サーバーにだけ送り、アプリには保存しません。" })
         AlertDialog.Builder(this)
             .setTitle("Zepp Lifeにサインイン")
             .setView(box)
             .setPositiveButton("サインイン") { _, _ ->
                 val a = account.text.toString()
                 val p = password.text.toString()
-                runIo("サインイン中…") {
+                runIo("サインイン中…", errorTitle = "メールか電話番号でのサインインに失敗") {
                     val session = ZeppClient(log = ::logFromIo).login(a, p)
                     store.session = session
                     "サインインしました(ID ${session.userId})。"
@@ -205,7 +241,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun finishWebLogin(token: String, uidFromCookie: String?) {
-        runIo("ユーザーIDを確認中…") {
+        runIo("ユーザーIDを確認中…", errorTitle = "サインインの仕上げに失敗") {
             val host = store.hostOverride.ifBlank { ZeppSession.DEFAULT_HOST }
             val uid = uidFromCookie ?: ZeppClient(log = ::logFromIo).discoverUserId(token, host)
             if (uid == null) {
@@ -294,17 +330,63 @@ class MainActivity : ComponentActivity() {
         startActivity(Intent.createChooser(send, "解析結果を共有"))
     }
 
-    private fun runIo(start: String, work: suspend () -> String) {
+    private fun runIo(start: String, errorTitle: String? = null, work: suspend () -> String) {
         log(start)
         lifecycleScope.launch {
             val result = try {
                 withContext(Dispatchers.IO) { work() }
             } catch (e: Exception) {
-                "失敗しました: ${e.message ?: e.javaClass.simpleName}"
+                val msg = e.message ?: e.javaClass.simpleName
+                if (errorTitle != null) showError(errorTitle, msg)
+                "失敗しました: $msg"
             }
             log(result)
             refreshStatus()
         }
+    }
+
+    private fun showError(title: String, message: String) {
+        log("$title: $message")
+        AlertDialog.Builder(this).setTitle(title).setMessage(message).setPositiveButton("OK", null).show()
+    }
+
+    private fun showGoogleSteps() {
+        val steps = """
+            Googleはアプリ内の画面でのサインインを受け付けないので、Chromeでサインインしてからアプリに渡します。
+            
+            1. 下の「コードをコピー」を押す。
+            2. Chromeで何かのページをブックマークに追加し、そのブックマークを編集する。名前を zb に、URLをコピーしたコードに置きかえて保存する。
+            3. 下の「Chromeで開く」を押し、ZeppのページでGoogleを選んでサインインする。
+            4. サインインできたら、Chromeのアドレス欄に zb と入力し、出てきたブックマークの zb を押す。
+            5. 「Zepp Bridgeに渡す」と出たら押す。アプリに戻って「使う」を押す。
+            
+            このページはZeppのアカウントの仕組みで、Zepp Lifeでも同じアカウントで入れるはずですが、まだ確かめていません。
+        """.trimIndent()
+        AlertDialog.Builder(this)
+            .setTitle("Googleで入る")
+            .setMessage(steps)
+            .setPositiveButton("Chromeで開く") { _, _ ->
+                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(GOOGLE_START_URL)))
+            }
+            .setNeutralButton("コードをコピー") { _, _ ->
+                val cm = getSystemService(android.content.ClipboardManager::class.java)
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("Zepp Bridge", BOOKMARKLET))
+                log("ブックマーク用のコードをコピーしました。手順の2から続けてください。")
+            }
+            .setNegativeButton("閉じる", null)
+            .show()
+    }
+
+    companion object {
+        const val GOOGLE_START_URL = "https://watchface.zepp.com/"
+
+        /** Runs on the Zepp page in Chrome: reads the sign-in cookie and offers a link back to this app. */
+        const val BOOKMARKLET = "javascript:(function(){var c=document.cookie,t,u,m=c.match(/hm-user-login-info=([^;]*)/);" +
+            "if(m){try{var j=JSON.parse(decodeURIComponent(m[1].replace(/%2C/g,',')));j=j.token_info||j;t=j.app_token;u=j.user_id}catch(e){}}" +
+            "if(!t){t=(c.match(/(?:^|; )apptoken=([^;]*)/)||[])[1];u=(c.match(/(?:^|; )userid=([^;]*)/)||[])[1]}" +
+            "if(!t){alert('Zeppのサインイン情報が見つかりません。先にこのページでサインインしてください。');return}" +
+            "var h='intent://login?t='+encodeURIComponent(t)+'&u='+encodeURIComponent(u||'')+'#Intent;scheme=zeppbridge;package=zeppbridge.app;end';" +
+            "document.body.innerHTML='<p style=\"font-size:28px;padding:32px\"><a href=\"'+h+'\">Zepp Bridgeに渡す</a></p>'})()"
     }
 
     private fun logFromIo(line: String) {

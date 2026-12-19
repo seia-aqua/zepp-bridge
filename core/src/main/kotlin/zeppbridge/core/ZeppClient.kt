@@ -128,6 +128,51 @@ class ZeppClient(
         throw ZeppException("サインインの2段目で失敗しました($lastError)。")
     }
 
+    /**
+     * Finishes a Xiaomi-account sign-in. [code] comes from Xiaomi's OAuth page (see [XIAOMI_AUTHORIZE_URL]),
+     * which sends the browser to [XIAOMI_REDIRECT] with ?code=... . This is how the Zepp Life (Mi Fit)
+     * app itself signs in with a Xiaomi account (third_name xiaomi-hm-mifit, grant request_token).
+     */
+    fun loginWithXiaomiCode(code: String, countryCode: String = "JP"): ZeppSession {
+        val res = http.request(
+            method = "POST",
+            url = "https://account.huami.com/v2/client/login",
+            headers = appHeaders + ("content-type" to FORM),
+            body = form(
+                "app_name" to "com.xiaomi.hm.health",
+                "app_version" to "6.12.0",
+                "code" to code,
+                "country_code" to countryCode,
+                "device_id" to "02:00:00:00:00:00",
+                "device_model" to "android_phone",
+                "dn" to "account.huami.com,api-user.huami.com,api-watch.huami.com,api-analytics.huami.com,app-analytics.huami.com,api-mifit.huami.com",
+                "grant_type" to "request_token",
+                "allow_registration" to "false",
+                "source" to "com.xiaomi.hm.health:6.12.0:50818",
+                "third_name" to "xiaomi-hm-mifit",
+                "lang" to "ja",
+            ),
+        )
+        if (res.status == 429) throw ZeppException("サインインの回数が多すぎます。しばらく待ってからもう一度試してください。", 429)
+        val obj = parseObject(res.body)
+        val tokenInfo = obj?.get("token_info") as? JsonObject
+        if (res.status != 200 || tokenInfo == null) {
+            val err = obj?.str("error_code") ?: "HTTP ${res.status}"
+            val hint = when (err) {
+                "0106" -> "Xiaomiのコードが使えませんでした(期限切れか使用済み)。もう一度サインインしてください。"
+                "0111", "0113" -> "このXiaomiアカウントはZepp Lifeのアカウントとつながっていないようです。"
+                else -> "XiaomiアカウントでのZeppサインインに失敗しました($err)。"
+            }
+            log("Xiaomiサインイン失敗: $err ${res.body.take(200)}")
+            throw ZeppException(hint, res.status)
+        }
+        val userId = tokenInfo.str("user_id") ?: throw ZeppException("ユーザーIDが返ってきませんでした。")
+        val appToken = tokenInfo.str("app_token") ?: fetchAppToken(tokenInfo.str("login_token"))
+        val host = pickHost(obj)
+        log("Xiaomiでサインイン成功 (host=$host)")
+        return ZeppSession(appToken = appToken, userId = userId, host = host)
+    }
+
     private fun fetchAppToken(loginToken: String?): String {
         if (loginToken == null) throw ZeppException("ログイントークンが返ってきませんでした。")
         for (host in listOf("account.huami.com", "account-cn.huami.com")) {
@@ -241,6 +286,13 @@ class ZeppClient(
                 URLDecoder.decode(k, "UTF-8") to URLDecoder.decode(v, "UTF-8")
             }
         }
+
+        /** Zepp Life's (Mi Fit's) own Xiaomi OAuth client, as used by the app and by MiFit-Hack-API. */
+        const val XIAOMI_REDIRECT = "https://api-mifit-cn.huami.com/huami.health.loginview.do_not"
+        const val XIAOMI_AUTHORIZE_URL =
+            "https://account.xiaomi.com/oauth2/authorize?skip_confirm=false&client_id=428135909242707968&pt=1" +
+                "&scope=1+6000+16001+20000&redirect_uri=https%3A%2F%2Fapi-mifit-cn.huami.com%2Fhuami.health.loginview.do_not" +
+                "&_locale=ja_JP&response_type=code"
 
         /** A random 16-hex-digit device id for this install. */
         fun newDeviceId(): String = UUID.randomUUID().toString().replace("-", "").take(16).uppercase()

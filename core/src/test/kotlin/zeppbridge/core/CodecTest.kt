@@ -170,4 +170,23 @@ class CodecTest {
         client.uploadDay(session, BandDataCodec.dataJson(sampleDay(), EncodeOptions()), "0000000000000000")
         assertTrue(calls.last().startsWith("POST https://api-mifit-us2.huami.com/v1/data/band_data.json"))
     }
+
+    @Test
+    fun xiaomiCodeIsExchangedLikeZeppLifeDoes() {
+        var form: Map<String, String> = emptyMap()
+        val fake = object : HttpTransport {
+            override fun request(method: String, url: String, headers: Map<String, String>, body: String?, followRedirects: Boolean): HttpResponse {
+                form = body!!.split("&").associate { it.substringBefore("=") to URLDecoder.decode(it.substringAfter("="), "UTF-8") }
+                return HttpResponse(200, emptyMap(), """{"token_info":{"login_token":"L","app_token":"APP2","user_id":"555"}}""")
+            }
+        }
+        val session = ZeppClient(fake).loginWithXiaomiCode("CODE9")
+        assertEquals(ZeppSession("APP2", "555", ZeppSession.DEFAULT_HOST), session)
+        assertEquals("xiaomi-hm-mifit", form["third_name"])
+        assertEquals("request_token", form["grant_type"])
+        assertEquals("CODE9", form["code"])
+        assertEquals("com.xiaomi.hm.health", form["app_name"])
+        val q = ZeppClient.queryParams(ZeppClient.XIAOMI_REDIRECT + "?code=abc%2Bd&state=x")
+        assertEquals("abc+d", q["code"])
+    }
 }

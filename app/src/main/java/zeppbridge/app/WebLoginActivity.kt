@@ -2,63 +2,124 @@ package zeppbridge.app
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Bundle
 import android.webkit.CookieManager
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import zeppbridge.core.ZeppClient
 
 /**
- * Lets the person sign in on Zepp's own web page (this also works for Xiaomi-account sign-ins),
- * then reads the "apptoken" cookie that the page sets. The app never sees the password.
+ * Sign-in pages shown inside the app. The app never sees the password.
+ *
+ * - MODE_XIAOMI: Xiaomi's own OAuth page for Zepp Life. Xiaomi sends the page to
+ *   [ZeppClient.XIAOMI_REDIRECT] with ?code=..., which is caught here and handed back.
+ * - MODE_ZEPP: Zepp's web page; the token cookie it sets is handed back.
+ *
+ * Google refuses sign-in inside an app's web view, so Google accounts use the Chrome route instead.
  */
 class WebLoginActivity : Activity() {
     private lateinit var web: WebView
+    private lateinit var hint: TextView
+    private var mode = MODE_ZEPP
+    private var finished = false
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_ZEPP
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val hint = TextView(this).apply {
-            text = "Zepp Lifeと同じアカウントでサインインしてください。終わると自動で戻ります。戻らないときは下のボタンを押してください。\nGoogleでのサインインはこの画面では使えません(Googleがアプリ内の画面を断るため)。Googleで使っている場合は、Zeppのアカウントにメールとパスワードを設定して、前の画面の「メールか電話番号でサインイン」を使ってください。"
+        hint = TextView(this).apply {
+            text = if (mode == MODE_XIAOMI) {
+                "Zepp Lifeとつないだ Xiaomi アカウントでサインインしてください。終わると自動でアプリに戻ります。"
+            } else {
+                "Zepp Lifeと同じアカウントでサインインしてください。終わると自動で戻ります。戻らないときは下のボタンを押してください。"
+            }
             setPadding(24, 16, 24, 8)
         }
-        val done = Button(this).apply {
-            text = "サインインが終わった"
-            setOnClickListener { if (!tryFinish()) hint.text = "まだトークンが見つかりません。ページでサインインを終えてからもう一度押してください。" }
+        root.addView(hint)
+        if (mode == MODE_ZEPP) {
+            root.addView(Button(this).apply {
+                text = "サインインが終わった"
+                setOnClickListener { if (!tryCookies()) hint.text = "まだトークンが見つかりません。ページでサインインを終えてからもう一度押してください。" }
+            })
         }
+        root.addView(Button(this).apply {
+            text = "やめる"
+            setOnClickListener { fail("サインインをやめました。") }
+        })
         web = WebView(this)
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
         web.webViewClient = object : WebViewClient() {
-            override fun onPageFinished(view: WebView?, url: String?) {
-                tryFinish()
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                handleUrl(request.url.toString())
+
+            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                if (handleUrl(url)) view.stopLoading()
+            }
+
+            override fun onPageFinished(view: WebView, url: String) {
+                if (mode == MODE_ZEPP) tryCookies()
+                if (url.contains("accounts.google.com")) {
+                    hint.text = "Googleはこの画面でのサインインを受け付けません。前の画面の「Googleで入る(Chromeを使う)」を使ってください。"
+                }
+            }
+
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (request.isForMainFrame && !finished && !request.url.toString().startsWith(ZeppClient.XIAOMI_REDIRECT)) {
+                    hint.text = "ページを開けませんでした(${error.description})。通信を確かめて、やり直してください。"
+                }
             }
         }
-        root.addView(hint)
-        root.addView(done)
         root.addView(web, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         root.padForSystemBars()
         setContentView(root)
-        web.loadUrl(START_URL)
+        web.loadUrl(if (mode == MODE_XIAOMI) ZeppClient.XIAOMI_AUTHORIZE_URL else ZEPP_START_URL)
     }
 
-    private fun tryFinish(): Boolean {
+    /** Returns true when the URL was ours to handle (the page should not load it). */
+    private fun handleUrl(url: String): Boolean {
+        if (finished) return true
+        if (mode == MODE_XIAOMI && url.startsWith(ZeppClient.XIAOMI_REDIRECT)) {
+            val q = ZeppClient.queryParams(url)
+            val code = q["code"]
+            if (code.isNullOrBlank()) {
+                fail("Xiaomiからコードが返ってきませんでした(${q["error"] ?: q.keys.joinToString().ifBlank { "理由不明" }})。")
+            } else {
+                finished = true
+                setResult(RESULT_OK, Intent().putExtra(EXTRA_XIAOMI_CODE, code))
+                finish()
+            }
+            return true
+        }
+        return false
+    }
+
+    private fun tryCookies(): Boolean {
+        if (finished) return true
         val cookies = COOKIE_HOSTS.mapNotNull { CookieManager.getInstance().getCookie(it) }.joinToString(";")
-        val map = cookies.split(';').mapNotNull {
-            val kv = it.trim()
-            if (!kv.contains('=')) null else kv.substringBefore('=') to kv.substringAfter('=')
-        }.toMap()
-        val token = map["apptoken"]?.takeIf { it.isNotBlank() } ?: return false
-        val userId = listOf("userid", "user_id", "uid").firstNotNullOfOrNull { map[it]?.takeIf { v -> v.all(Char::isDigit) } }
-        setResult(RESULT_OK, Intent().putExtra(EXTRA_TOKEN, token).putExtra(EXTRA_USER_ID, userId))
+        val session = TokenParsing.fromCookies(cookies) ?: return false
+        finished = true
+        setResult(RESULT_OK, Intent().putExtra(EXTRA_TOKEN, session.first).putExtra(EXTRA_USER_ID, session.second))
         finish()
         return true
+    }
+
+    private fun fail(message: String) {
+        finished = true
+        setResult(RESULT_CANCELED, Intent().putExtra(EXTRA_ERROR, message))
+        finish()
     }
 
     override fun onDestroy() {
@@ -67,9 +128,37 @@ class WebLoginActivity : Activity() {
     }
 
     companion object {
-        const val START_URL = "https://user.huami.com/privacy2/index.html"
+        const val ZEPP_START_URL = "https://user.huami.com/privacy2/index.html"
         val COOKIE_HOSTS = listOf("https://user.huami.com", "https://huami.com", "https://user.zepp.com", "https://zepp.com")
+        const val EXTRA_MODE = "mode"
+        const val MODE_XIAOMI = "xiaomi"
+        const val MODE_ZEPP = "zepp"
         const val EXTRA_TOKEN = "token"
         const val EXTRA_USER_ID = "user_id"
+        const val EXTRA_XIAOMI_CODE = "xiaomi_code"
+        const val EXTRA_ERROR = "error"
+
+        fun intent(context: Context, mode: String) =
+            Intent(context, WebLoginActivity::class.java).putExtra(EXTRA_MODE, mode)
+    }
+}
+
+/** Reads a Zepp app token and user id from cookies. */
+object TokenParsing {
+    /** Returns (appToken, userId?) from a cookie header. */
+    fun fromCookies(cookies: String): Pair<String, String?>? {
+        val map = cookies.split(';').mapNotNull {
+            val kv = it.trim()
+            if (!kv.contains('=')) null else kv.substringBefore('=') to kv.substringAfter('=')
+        }.toMap()
+        map["hm-user-login-info"]?.let { raw ->
+            val text = Uri.decode(raw.replace("%2C", ","))
+            val token = Regex("\"app_token\"\\s*:\\s*\"([^\"]+)\"").find(text)?.groupValues?.get(1)
+            val uid = Regex("\"user_id\"\\s*:\\s*\"?(\\d+)").find(text)?.groupValues?.get(1)
+            if (token != null) return token to uid
+        }
+        val token = map["apptoken"]?.takeIf { it.isNotBlank() } ?: return null
+        val uid = listOf("userid", "user_id", "uid").firstNotNullOfOrNull { map[it]?.takeIf { v -> v.isNotEmpty() && v.all(Char::isDigit) } }
+        return token to uid
     }
 }
