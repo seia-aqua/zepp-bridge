@@ -13,7 +13,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: android-actions/setup-android@v3
+      # The ubuntu runner already has the Android SDK (ANDROID_HOME is set).
       - uses: gradle/actions/setup-gradle@v4
       - name: Test the data format code
         run: ./gradlew --no-daemon :core:test
