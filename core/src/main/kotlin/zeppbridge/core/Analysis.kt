@@ -68,7 +68,8 @@ object Analysis {
                 val kind = minuteBytes[m * 3].toInt() and 0xFF
                 kindCounts[kind] = (kindCounts[kind] ?: 0) + 1
                 for ((start, stop, mode) in stages) {
-                    if (m in start..stop) {
+                    // Stage minutes count from the previous day's midnight.
+                    if (m + 1440 in start..stop) {
                         val map = bySleep.getOrPut(mode) { sortedMapOf() }
                         map[kind] = (map[kind] ?: 0) + 1
                     }

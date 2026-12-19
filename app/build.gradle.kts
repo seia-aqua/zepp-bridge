@@ -17,8 +17,8 @@ android {
         applicationId = "zeppbridge.app"
         minSdk = 28
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.2.4"
+        versionCode = 9
+        versionName = "0.3.0"
     }
 
     // A fixed debug key, so a newer APK installs over the old one and keeps the sign-in and settings.

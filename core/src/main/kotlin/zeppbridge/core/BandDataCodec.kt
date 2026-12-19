@@ -26,21 +26,23 @@ import kotlin.math.min
  *   day, stop inclusive (bentasker, zepp-life-mcp, micw).
  * - data[0].tz is in quarter hours (32 = UTC+8 in the Chinese templates); summary.tz is seconds.
  *
- * What is a guess (marked GUESS below): the per-minute "kind" bytes for sleep. They follow the
- * Mi Band 2 raw kinds documented in Gadgetbridge's HuamiConst (low nibble 9 light sleep,
- * 0xB deep sleep, 0xC wake-up, 1 activity), with the high nibble 0x7 seen on sleep minutes in
- * real uploaded data. The app's analysis screen exists to check this against real data.
+ * Checked against real band data read back from a Zepp Life account (Dec 2026):
+ * - summary.slp.stage[].start/stop count minutes from midnight of the day BEFORE the row's date,
+ *   so a night filed under 2023-05-11 that started 22:22 on the 10th has start 1342, and minutes
+ *   after midnight run past 1440.
+ * - Per-minute kind bytes seen: 0x50 idle daytime, 0x60 walking (with steps; also in the uploaded
+ *   templates), 0x78 asleep, 0x73 not worn, 0x76 charging, 0x7E no data yet. These match
+ *   Gadgetbridge's HuamiExtendedSampleProvider (120 sleep, 115 not worn, 118 charging).
+ *   Deep/light/REM is not in the minute bytes; it comes from summary.slp.stage.
  */
 object BandDataCodec {
     const val SOURCE = 24
 
     // Per-minute kind bytes.
-    const val KIND_ACTIVITY: Int = 0x01
-    const val KIND_IDLE: Int = 0x50 // seen on daytime minutes without steps in uploaded data
-    const val KIND_FUTURE: Int = 0x7E // seen on the not-yet-happened end of the day
-    const val KIND_LIGHT_SLEEP: Int = 0x79 // GUESS
-    const val KIND_DEEP_SLEEP: Int = 0x7B // GUESS
-    const val KIND_WAKE: Int = 0x7C // GUESS
+    const val KIND_ACTIVITY: Int = 0x60 // walking minutes, with steps in the third byte
+    const val KIND_IDLE: Int = 0x50 // daytime minutes without steps
+    const val KIND_FUTURE: Int = 0x7E // the not-yet-happened end of the day
+    const val KIND_SLEEP: Int = 0x78 // asleep (any stage)
 
     const val HR_NONE: Int = 0xFE
 
@@ -70,9 +72,9 @@ object BandDataCodec {
             val steps = day.stepsPerMinute[m].coerceIn(0, 255)
             val (kind, intensity) = when {
                 steps > 0 -> KIND_ACTIVITY to min(255, 30 + steps)
-                sleep[m] == SleepStageType.DEEP -> KIND_DEEP_SLEEP to 0
-                sleep[m] == SleepStageType.LIGHT || sleep[m] == SleepStageType.REM -> KIND_LIGHT_SLEEP to 8
-                sleep[m] == SleepStageType.AWAKE -> KIND_WAKE to 30
+                sleep[m] == SleepStageType.DEEP -> KIND_SLEEP to 0
+                sleep[m] == SleepStageType.LIGHT || sleep[m] == SleepStageType.REM -> KIND_SLEEP to 8
+                sleep[m] == SleepStageType.AWAKE -> KIND_IDLE to 20
                 m >= day.firstFutureMinute -> KIND_FUTURE to 0
                 else -> KIND_IDLE to 0
             }
@@ -108,10 +110,10 @@ object BandDataCodec {
         var deep = 0; var light = 0; var rem = 0; var awake = 0; var wakeCount = 0
         val stageJson = buildJsonArray {
             for (s in stages) {
-                // Minutes relative to this day's midnight; a stage before midnight is negative (GUESS
-                // for the pre-midnight part: Zepp files the night under the day it ends).
-                val start = Math.floorDiv(s.startSec - day.midnightEpochSec, 60L).toInt()
-                val stopExclusive = ceilDiv(s.endSec - day.midnightEpochSec, 60).toInt()
+                // Minutes from midnight of the day before (Zepp files the night under the day it ends).
+                val base = day.midnightEpochSec - DayInput.SECONDS_PER_DAY
+                val start = Math.floorDiv(s.startSec - base, 60L).toInt()
+                val stopExclusive = ceilDiv(s.endSec - base, 60).toInt()
                 if (stopExclusive <= start) continue
                 val minutes = stopExclusive - start
                 when (s.type) {

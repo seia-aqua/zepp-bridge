@@ -64,7 +64,7 @@ data class DayInput(
 
 /** Options that change how a day is encoded. */
 data class EncodeOptions(
-    /** Write sleep into the per-minute data as well as the summary (encoding is a best guess). */
+    /** Mark sleep minutes in the per-minute data as well as the summary. */
     val sleepInMinuteData: Boolean = true,
     /** Daily step goal written into the summary. */
     val stepGoal: Int = 8000,

@@ -85,8 +85,9 @@ class CodecTest {
         for (m in 0 until 1440) steps += bytes[m * 3 + 2].toInt() and 0xFF
         assertEquals(2500, steps)
         assertEquals(BandDataCodec.KIND_ACTIVITY, bytes[480 * 3].toInt() and 0xFF)
-        assertEquals(BandDataCodec.KIND_DEEP_SLEEP, bytes[90 * 3].toInt() and 0xFF)
-        assertEquals(BandDataCodec.KIND_LIGHT_SLEEP, bytes[30 * 3].toInt() and 0xFF)
+        assertEquals(BandDataCodec.KIND_SLEEP, bytes[90 * 3].toInt() and 0xFF)
+        assertEquals(BandDataCodec.KIND_SLEEP, bytes[30 * 3].toInt() and 0xFF)
+        assertEquals(BandDataCodec.KIND_IDLE, bytes[185 * 3].toInt() and 0xFF) // awake 03:00-03:10
         assertEquals(BandDataCodec.KIND_IDLE, bytes[1000 * 3].toInt() and 0xFF)
 
         val summary = Json.parseToJsonElement(obj["summary"]!!.jsonPrimitive.content).jsonObject
@@ -101,8 +102,9 @@ class CodecTest {
         assertEquals(1, slp["wc"]!!.jsonPrimitive.int)
         assertEquals(55, slp["rhr"]!!.jsonPrimitive.int)
         val stages = slp["stage"]!!.jsonArray.map { it.jsonObject }
-        assertEquals(-60, stages[0]["start"]!!.jsonPrimitive.int)
-        assertEquals(59, stages[0]["stop"]!!.jsonPrimitive.int)
+        // Like real band data: 23:00 the evening before is minute 1380, 01:00 is 1500.
+        assertEquals(1380, stages[0]["start"]!!.jsonPrimitive.int)
+        assertEquals(1499, stages[0]["stop"]!!.jsonPrimitive.int)
         assertEquals(listOf(4, 5, 7, 8, 4), stages.map { it["mode"]!!.jsonPrimitive.int })
     }
 
@@ -188,5 +190,21 @@ class CodecTest {
         assertEquals("com.xiaomi.hm.health", form["app_name"])
         val q = ZeppClient.queryParams(ZeppClient.XIAOMI_REDIRECT + "?code=abc%2Bd&state=x")
         assertEquals("abc+d", q["code"])
+    }
+
+    @Test
+    fun stageMinutesMatchARealBandNight() {
+        // Read back from a real Zepp Life account: the night filed under 2023-05-11 starts at
+        // epoch 1683724920 (22:22 JST on the 10th) and its first stage starts at minute 1342.
+        val d = LocalDate.of(2023, 5, 11)
+        val st = 1683724920L
+        val ed = 1683738840L
+        val day = DayBuilder.build(d, tokyo, emptyList(), emptyList(), emptyList(), emptyList(), emptyList(),
+            listOf(SleepSession(st, ed, listOf(SleepStage(st, st + 13 * 60, SleepStageType.LIGHT), SleepStage(st + 13 * 60, ed, SleepStageType.DEEP)))),
+            Instant.ofEpochSecond(ed + 86400))
+        val stages = BandDataCodec.sleepSummary(day)["stage"]!!.jsonArray.map { it.jsonObject }
+        assertEquals(1342, stages[0]["start"]!!.jsonPrimitive.int)
+        assertEquals(1354, stages[0]["stop"]!!.jsonPrimitive.int)
+        assertEquals(1355, stages[1]["start"]!!.jsonPrimitive.int)
     }
 }

@@ -15,16 +15,16 @@ Huawei Health → (Health Sync) → Health Connect → **Zepp Bridge** → Zepp 
 | 活動カロリー | ActiveCaloriesBurnedRecord | summary.stp.cal | 形は確認済み、表示は未確認 |
 | 心拍(分ごと) | HeartRateRecord | data_hr | 読み取り側の公開ツールで確認した形 |
 | 安静時心拍 | RestingHeartRateRecord | summary.slp.rhr | 同上 |
-| 睡眠(浅い・深い・レム・目覚め) | SleepSessionRecord | summary.slp と分ごとデータ | まとめ部分は確認済み、分ごとの書き方は推定 |
+| 睡眠(浅い・深い・レム・目覚め) | SleepSessionRecord | summary.slp と分ごとデータ | 実際のバンドの記録に合わせた |
 
 体重は送りません。体重は Zepp Life → openScale → Health Connect → Huawei Health の向きですでに流れているので、
 逆向きにも送ると同じ計測が往復してしまいます。
 
 ## まだ分かっていないこと
 
-- 睡眠を分ごとのデータに書くときの種類の値(推定で 0x79 浅い、0x7B 深い、0x7C 目覚め)。設定で切れます。
-- 日付をまたぐ睡眠で、前日の夜の部分をマイナスの分で書く形が Zepp Life の表示に合うか。
-- Zepp Life にバンドがつながっていないアカウント(体重計だけ)で、歩数や睡眠の画面に出るか。
+- 睡眠の書き方は、実際のアカウントに残っていた昔のバンドの記録(2023年)に合わせました:
+  段階の分は前日の0時から数え、分ごとの種類は眠っている分が 0x78、歩いた分が 0x60、何もない分が 0x50。
+- バンドが今つながっていないアカウントで、Zepp Life の画面に出るか(テスト送信で確かめる)。
 - 日本のアカウントで使うサーバー名。サインインの答えに入っていればそれを使い、なければ api-mifit.huami.com を使います。
 - 歩数はあとから減らせない(増やす向きしか受け付けない)と公開ツールの作者が書いています。
 
