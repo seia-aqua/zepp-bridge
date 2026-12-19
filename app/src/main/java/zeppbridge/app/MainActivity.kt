@@ -146,8 +146,10 @@ class MainActivity : ComponentActivity() {
         autoButton = button("") { toggleAuto() }
         button("今すぐ同期(直近の日数ぶん)") {
             runIo("同期中…") {
-                val engine = SyncEngine(this, ::logFromIo)
-                if (engine.sync(engine.lastDays())) "同期が終わりました。" else "同期の一部が失敗しました。上の記録を見てください。"
+                val lines = ArrayList<String>()
+                val engine = SyncEngine(this) { lines += it; logFromIo(it) }
+                val head = if (engine.sync(engine.lastDays())) "同期が終わりました。" else "同期の一部が失敗しました。"
+                head + "\n\n" + lines.joinToString("\n")
             }
         }
 
@@ -283,12 +285,17 @@ class MainActivity : ComponentActivity() {
             )
             .setPositiveButton("送る") { _, _ ->
                 runIo("送信中…") {
-                    val ok = SyncEngine(this, ::logFromIo).sync(listOf(day), force = true)
-                    if (ok) {
+                    val lines = ArrayList<String>()
+                    val ok = SyncEngine(this) { lines += it; logFromIo(it) }.sync(listOf(day), force = true)
+                    val sent = lines.any { it.startsWith("$day: 送りました") }
+                    val detail = "\n\n" + lines.joinToString("\n") + "\n\n(Zepp Bridge ${BuildInfo.version(this)})"
+                    if (ok && sent) {
                         store.testPassed = true
-                        "テスト送信が終わりました。Zepp Lifeで $day を開いて確かめてください。"
+                        "テスト送信が終わりました。Zepp Lifeで $day を開いて確かめてください。$detail"
+                    } else if (ok) {
+                        "送りませんでした。理由は下のとおりです。$detail"
                     } else {
-                        "テスト送信は失敗しました。上の記録を見てください。"
+                        "テスト送信は失敗しました。理由は下のとおりです。「共有」で送ってもらえれば原因を調べます。$detail"
                     }
                 }
             }

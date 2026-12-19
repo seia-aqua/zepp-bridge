@@ -88,6 +88,7 @@ class SyncEngine(context: Context, private val log: (String) -> Unit) {
                     log("$date: Zeppにはすでに $existing 歩あり、送る ${day.totalSteps} 歩より多いのでとばしました。")
                     continue
                 }
+                log("$date: ${session.host} に送信します(歩数 ${day.totalSteps}、データ ${payload.length} 文字)。")
                 zepp.uploadDay(session, payload, options.deviceId)
                 store.setSentFingerprint(date.toString(), fp)
                 val after = zeppSteps(date)
@@ -105,7 +106,7 @@ class SyncEngine(context: Context, private val log: (String) -> Unit) {
                 return false
             } catch (e: Exception) {
                 allOk = false
-                log("$date: 失敗しました(${e.javaClass.simpleName}: ${e.message})。")
+                log("$date: 失敗しました(${e.javaClass.simpleName}: ${e.message})。${e.stackTrace.take(3).joinToString(" < ") { "${it.fileName}:${it.lineNumber}" }}")
             }
         }
         return allOk
@@ -180,6 +181,10 @@ class SyncEngine(context: Context, private val log: (String) -> Unit) {
             ((summary["stp"] as? JsonObject)?.get("ttl") as? JsonPrimitive)?.intOrNull
         } catch (e: ZeppException) {
             if (e.tokenExpired) throw e
+            log("$date: Zeppの今の歩数を読めませんでした(${e.message})。")
+            null
+        } catch (e: Exception) {
+            log("$date: Zeppの今の歩数を読めませんでした(${e.javaClass.simpleName}: ${e.message})。")
             null
         }
     }
