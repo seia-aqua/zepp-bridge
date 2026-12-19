@@ -1,0 +1,121 @@
+package zeppbridge.app
+
+import android.content.Context
+import kotlinx.coroutines.delay
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
+import zeppbridge.core.Analysis
+import zeppbridge.core.BandDataCodec
+import zeppbridge.core.DayInput
+import zeppbridge.core.ZeppClient
+import zeppbridge.core.ZeppException
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+/** Reads days from Health Connect and sends them to Zepp Life. */
+class SyncEngine(context: Context, private val log: (String) -> Unit) {
+    private val store = Store(context)
+    private val health = HealthReader(context)
+    private val zepp = ZeppClient(log = log)
+    private val zone: ZoneId = ZoneId.systemDefault()
+
+    fun lastDays(): List<LocalDate> {
+        val today = LocalDate.now(zone)
+        return (store.daysBack - 1 downTo 0).map { today.minusDays(it.toLong()) }
+    }
+
+    /** Shows what would be sent for a day, without sending anything. */
+    suspend fun preview(date: LocalDate): String {
+        val day = health.readDay(date, zone, store.originPackage)
+        return describe(day) + "\n(送信データの大きさ: ${BandDataCodec.dataJson(day, store.encodeOptions()).length} 文字。まだ何も送っていません)"
+    }
+
+    /**
+     * Sends the given days. A day is skipped when nothing changed since the last send, when it has
+     * no data, or when Zepp already holds more steps for it (Zepp only accepts higher step counts,
+     * and a higher count there may come from a real Xiaomi band).
+     */
+    suspend fun sync(dates: List<LocalDate>, force: Boolean = false): Boolean {
+        val session = store.session ?: run {
+            log("Zeppにサインインしていません。")
+            return false
+        }
+        var allOk = true
+        for ((i, date) in dates.withIndex()) {
+            if (i > 0) delay(2_000) // stay gentle with Zepp's servers
+            try {
+                val day = health.readDay(date, zone, store.originPackage)
+                if (day.totalSteps == 0 && day.sleepSessions.isEmpty() && day.heartRatePerMinute.none { it > 0 }) {
+                    log("$date: Health Connectにデータがないのでとばしました。")
+                    continue
+                }
+                val options = store.encodeOptions()
+                val payload = BandDataCodec.dataJson(day, options)
+                val fp = payload.hashCode()
+                if (!force && store.sentFingerprint(date.toString()) == fp) {
+                    log("$date: 前回送った内容と同じなのでとばしました。")
+                    continue
+                }
+                val existing = zeppSteps(date)
+                if (existing != null && existing > day.totalSteps) {
+                    log("$date: Zeppにはすでに $existing 歩あり、送る ${day.totalSteps} 歩より多いのでとばしました。")
+                    continue
+                }
+                zepp.uploadDay(session, payload, options.deviceId)
+                store.setSentFingerprint(date.toString(), fp)
+                val after = zeppSteps(date)
+                log("$date: 送りました。${describe(day)} / Zeppで読み直した歩数: ${after ?: "読めず"}")
+            } catch (e: ZeppException) {
+                allOk = false
+                log("$date: ${e.message}")
+                if (e.tokenExpired) {
+                    store.lastStatus = "Zeppのサインインが切れました。アプリでもう一度サインインしてください。"
+                    return false
+                }
+            } catch (e: SecurityException) {
+                allOk = false
+                log("$date: Health Connectの読み取りが許可されていません(${e.message})。")
+                return false
+            } catch (e: Exception) {
+                allOk = false
+                log("$date: 失敗しました(${e.javaClass.simpleName}: ${e.message})。")
+            }
+        }
+        return allOk
+    }
+
+    /** Reads what Zepp holds for recent days and explains it, to check the guessed parts. */
+    suspend fun analyse(days: Long = 30): String {
+        val session = store.session ?: return "Zeppにサインインしていません。"
+        val to = LocalDate.now(zone)
+        val data = zepp.readBandData(session, to.minusDays(days), to, "detail")
+        return Analysis.format(Analysis.report(data))
+    }
+
+    private fun zeppSteps(date: LocalDate): Int? {
+        val session = store.session ?: return null
+        return try {
+            val data = zepp.readBandData(session, date, date, "summary")
+            val day = data.firstOrNull() as? JsonObject ?: return null
+            val summary = Analysis.decodeSummary(day["summary"]) ?: return null
+            ((summary["stp"] as? JsonObject)?.get("ttl") as? JsonPrimitive)?.intOrNull
+        } catch (e: ZeppException) {
+            if (e.tokenExpired) throw e
+            null
+        }
+    }
+
+    private fun describe(day: DayInput): String {
+        val hm = DateTimeFormatter.ofPattern("HH:mm").withZone(zone)
+        val sleep = day.mainSleep
+        val sleepText = if (sleep == null) "睡眠なし" else {
+            val min = (sleep.endSec - sleep.startSec) / 60
+            "睡眠 ${hm.format(java.time.Instant.ofEpochSecond(sleep.startSec))}〜${hm.format(java.time.Instant.ofEpochSecond(sleep.endSec))} (${min / 60}時間${min % 60}分、段階${sleep.stages.size}個)"
+        }
+        val hrMinutes = day.heartRatePerMinute.count { it > 0 }
+        return "${day.date}: 歩数 ${day.totalSteps}、距離 ${day.distanceMeters}m、活動カロリー ${day.activeCaloriesKcal}kcal、" +
+            "心拍 ${hrMinutes}分ぶん、安静時心拍 ${if (day.restingHeartRate > 0) day.restingHeartRate else "なし"}、$sleepText"
+    }
+}

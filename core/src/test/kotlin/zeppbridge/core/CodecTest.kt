@@ -1,0 +1,173 @@
+package zeppbridge.core
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.put
+import java.net.URLDecoder
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.Base64
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+class CodecTest {
+    private val tokyo = ZoneId.of("Asia/Tokyo")
+    private val date = LocalDate.of(2026, 12, 18)
+    private val midnight = date.atStartOfDay(tokyo).toEpochSecond()
+
+    private fun sampleDay(): DayInput {
+        val sleep = SleepSession(
+            startSec = midnight - 3600, // 23:00 the day before
+            endSec = midnight + 7 * 3600, // 07:00
+            stages = listOf(
+                SleepStage(midnight - 3600, midnight + 3600, SleepStageType.LIGHT),
+                SleepStage(midnight + 3600, midnight + 3 * 3600, SleepStageType.DEEP),
+                SleepStage(midnight + 3 * 3600, midnight + 3 * 3600 + 600, SleepStageType.AWAKE),
+                SleepStage(midnight + 3 * 3600 + 600, midnight + 5 * 3600, SleepStageType.REM),
+                SleepStage(midnight + 5 * 3600, midnight + 7 * 3600, SleepStageType.LIGHT),
+            ),
+        )
+        return DayBuilder.build(
+            date = date,
+            zone = tokyo,
+            steps = listOf(Interval(midnight + 8 * 3600, midnight + 9 * 3600, 1000.0), Interval(midnight + 12 * 3600, midnight + 12 * 3600 + 900, 1500.0)),
+            distanceMeters = listOf(Interval(midnight + 8 * 3600, midnight + 9 * 3600, 800.0)),
+            activeCaloriesKcal = listOf(Interval(midnight, midnight + 86400, 250.0)),
+            heartRate = listOf(Sample(midnight + 8 * 3600 + 5, 70), Sample(midnight + 8 * 3600 + 30, 74), Sample(midnight + 10 * 3600, 90)),
+            restingHeartRate = listOf(Sample(midnight + 6 * 3600, 55)),
+            sleep = listOf(sleep),
+            now = Instant.ofEpochSecond(midnight + 2 * 86400),
+        )
+    }
+
+    @Test
+    fun stepsKeepTheirTotal() {
+        val day = sampleDay()
+        assertEquals(2500, day.totalSteps)
+        assertEquals(800, day.distanceMeters)
+        assertEquals(250, day.activeCaloriesKcal)
+        assertEquals(55, day.restingHeartRate)
+        assertEquals(36, day.zoneOffsetSec / 900)
+        // 1000 steps over 60 minutes is 16 or 17 a minute.
+        assertTrue(day.stepsPerMinute.slice(480 until 540).all { it in 16..17 })
+        assertEquals(72, day.heartRatePerMinute[480])
+    }
+
+    @Test
+    fun payloadHasTheShapeTheScriptsUse() {
+        val day = sampleDay()
+        val text = BandDataCodec.dataJson(day, EncodeOptions(deviceId = "ABCDEF0123456789"))
+        val arr = Json.parseToJsonElement(text).jsonArray
+        assertEquals(1, arr.size)
+        val obj = arr[0].jsonObject
+        assertEquals(setOf("data_hr", "date", "data", "summary", "source", "type"), obj.keys)
+        assertEquals("2026-12-18", obj["date"]!!.jsonPrimitive.content)
+
+        val hrB64 = obj["data_hr"]!!.jsonPrimitive.content
+        assertEquals(1920, hrB64.length) // 1440 bytes, same length as the "\/v7+" * 480 template
+        val minute = obj["data"]!!.jsonArray[0].jsonObject
+        val valueB64 = minute["value"]!!.jsonPrimitive.content
+        assertEquals(5760, valueB64.length) // same length as the "A" * 5760 template
+        assertEquals(36, minute["tz"]!!.jsonPrimitive.int)
+        assertEquals(24, minute["src"]!!.jsonPrimitive.int)
+
+        val bytes = Base64.getDecoder().decode(valueB64)
+        // steps sit in the third byte of each minute
+        var steps = 0
+        for (m in 0 until 1440) steps += bytes[m * 3 + 2].toInt() and 0xFF
+        assertEquals(2500, steps)
+        assertEquals(BandDataCodec.KIND_ACTIVITY, bytes[480 * 3].toInt() and 0xFF)
+        assertEquals(BandDataCodec.KIND_DEEP_SLEEP, bytes[90 * 3].toInt() and 0xFF)
+        assertEquals(BandDataCodec.KIND_LIGHT_SLEEP, bytes[30 * 3].toInt() and 0xFF)
+        assertEquals(BandDataCodec.KIND_IDLE, bytes[1000 * 3].toInt() and 0xFF)
+
+        val summary = Json.parseToJsonElement(obj["summary"]!!.jsonPrimitive.content).jsonObject
+        assertEquals("32400", summary["tz"]!!.jsonPrimitive.content)
+        val stp = summary["stp"]!!.jsonObject
+        assertEquals(2500, stp["ttl"]!!.jsonPrimitive.int)
+        val slp = summary["slp"]!!.jsonObject
+        assertEquals(120, slp["dp"]!!.jsonPrimitive.int)
+        assertEquals(240, slp["lt"]!!.jsonPrimitive.int)
+        assertEquals(110, slp["dt"]!!.jsonPrimitive.int)
+        assertEquals(10, slp["wk"]!!.jsonPrimitive.int)
+        assertEquals(1, slp["wc"]!!.jsonPrimitive.int)
+        assertEquals(55, slp["rhr"]!!.jsonPrimitive.int)
+        val stages = slp["stage"]!!.jsonArray.map { it.jsonObject }
+        assertEquals(-60, stages[0]["start"]!!.jsonPrimitive.int)
+        assertEquals(59, stages[0]["stop"]!!.jsonPrimitive.int)
+        assertEquals(listOf(4, 5, 7, 8, 4), stages.map { it["mode"]!!.jsonPrimitive.int })
+    }
+
+    @Test
+    fun noSleepGivesTheEmptyTemplate() {
+        val day = DayBuilder.build(date, tokyo, emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), Instant.ofEpochSecond(midnight + 3600))
+        val slp = BandDataCodec.sleepSummary(day)
+        assertEquals(0, slp["st"]!!.jsonPrimitive.int)
+        assertEquals(-1440, slp["usrSt"]!!.jsonPrimitive.int)
+        val bytes = BandDataCodec.encodeMinuteData(day, EncodeOptions())
+        assertEquals(BandDataCodec.KIND_FUTURE, bytes[200 * 3].toInt() and 0xFF)
+        assertEquals(BandDataCodec.KIND_IDLE, bytes[10 * 3].toInt() and 0xFF)
+    }
+
+    @Test
+    fun analysisReadsBackWhatWeWrite() {
+        val day = sampleDay()
+        val obj = Json.parseToJsonElement(BandDataCodec.dataJson(day, EncodeOptions())).jsonArray[0].jsonObject
+        val summary = obj["summary"]!!.jsonPrimitive.content
+        val value = obj["data"]!!.jsonArray[0].jsonObject["value"]!!.jsonPrimitive.content
+        // The read API sends summary base64-encoded and the minute data as a base64 string.
+        val readBack = buildJsonArray {
+            addJsonObject {
+                put("date_time", "2026-12-18")
+                put("uid", "12345")
+                put("summary", Base64.getEncoder().encodeToString(summary.toByteArray()))
+                put("data", value)
+                put("data_hr", obj["data_hr"]!!.jsonPrimitive.content)
+            }
+        }
+        val report = Analysis.report(readBack).single()
+        assertEquals(2500, report.steps)
+        assertEquals(2, report.heartRateMinutes)
+        assertEquals(5, report.sleepStages.size)
+        assertNotNull(report.kindsBySleepMode[5])
+        assertTrue(Analysis.format(listOf(report)).contains("2026-12-18"))
+    }
+
+    @Test
+    fun loginFollowsTheTwoSteps() {
+        val calls = mutableListOf<String>()
+        val fake = object : HttpTransport {
+            override fun request(method: String, url: String, headers: Map<String, String>, body: String?, followRedirects: Boolean): HttpResponse {
+                calls += "$method $url"
+                return when {
+                    url.contains("/registrations/") -> HttpResponse(
+                        303,
+                        mapOf("location" to "https://s3-us-west-2.amazonaws.com/hm-registration/successsignin.html?region=jp&access=ACC123&country_code=JP&expiration=1"),
+                        "",
+                    )
+                    url.contains("/v2/client/login") -> {
+                        val form = body!!.split("&").associate { it.substringBefore("=") to URLDecoder.decode(it.substringAfter("="), "UTF-8") }
+                        assertEquals("ACC123", form["code"])
+                        assertEquals("JP", form["country_code"])
+                        HttpResponse(200, emptyMap(), """{"token_info":{"login_token":"L","app_token":"APP","user_id":"9876"},"domains":[{"host":"api-mifit-us2.huami.com","cnames":["api-mifit.huami.com"]}]}""")
+                    }
+                    url.contains("band_data.json") && method == "POST" -> HttpResponse(200, emptyMap(), """{"code":1,"message":"success"}""")
+                    else -> HttpResponse(404, emptyMap(), "")
+                }
+            }
+        }
+        val client = ZeppClient(fake)
+        val session = client.login("someone@example.com", "pw")
+        assertEquals(ZeppSession("APP", "9876", "api-mifit-us2.huami.com"), session)
+        client.uploadDay(session, BandDataCodec.dataJson(sampleDay(), EncodeOptions()), "0000000000000000")
+        assertTrue(calls.last().startsWith("POST https://api-mifit-us2.huami.com/v1/data/band_data.json"))
+    }
+}

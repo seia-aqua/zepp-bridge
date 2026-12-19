@@ -1,0 +1,64 @@
+# Zepp Bridge
+
+Huawei Health のデータを Zepp Life に送る Android アプリです。
+Huawei Health → (Health Sync) → Health Connect → **Zepp Bridge** → Zepp Life のクラウド、の順に流れます。
+
+> 非公式の方法です。Zepp Life の公開されていない通信の形をまねて送ります。Zepp の規約外なので、
+> アカウントが制限されるおそれがあり、Zepp 側の変更でいつ動かなくなってもおかしくありません。
+
+## 送る項目
+
+| 項目 | Health Connect から | Zepp Life での置き場所 | 確かさ |
+|---|---|---|---|
+| 歩数(1日の合計と分ごと) | StepsRecord | summary.stp.ttl と分ごとデータ | 公開ツールで送れている形 |
+| 距離 | DistanceRecord | summary.stp.dis | 形は確認済み、表示は未確認 |
+| 活動カロリー | ActiveCaloriesBurnedRecord | summary.stp.cal | 形は確認済み、表示は未確認 |
+| 心拍(分ごと) | HeartRateRecord | data_hr | 読み取り側の公開ツールで確認した形 |
+| 安静時心拍 | RestingHeartRateRecord | summary.slp.rhr | 同上 |
+| 睡眠(浅い・深い・レム・目覚め) | SleepSessionRecord | summary.slp と分ごとデータ | まとめ部分は確認済み、分ごとの書き方は推定 |
+
+体重は送りません。体重は Zepp Life → openScale → Health Connect → Huawei Health の向きですでに流れているので、
+逆向きにも送ると同じ計測が往復してしまいます。
+
+## まだ分かっていないこと
+
+- 睡眠を分ごとのデータに書くときの種類の値(推定で 0x79 浅い、0x7B 深い、0x7C 目覚め)。設定で切れます。
+- 日付をまたぐ睡眠で、前日の夜の部分をマイナスの分で書く形が Zepp Life の表示に合うか。
+- Zepp Life にバンドがつながっていないアカウント(体重計だけ)で、歩数や睡眠の画面に出るか。
+- 日本のアカウントで使うサーバー名。サインインの答えに入っていればそれを使い、なければ api-mifit.huami.com を使います。
+- 歩数はあとから減らせない(増やす向きしか受け付けない)と公開ツールの作者が書いています。
+
+アプリの「Zeppに入っているデータを解析」で、Zepp のクラウドにある実データの形を読めます。
+送ったあとにこれを使うと、Zepp が中身をどう受け取ったか確かめられます。
+
+## 作り方(APK)
+
+Android Studio か GitHub Actions で作れます。
+
+- **GitHub Actions:** このフォルダを GitHub の自分のリポジトリに入れると、`.github/workflows/build-apk.yml` が動いて、
+  Actions の結果に `zepp-bridge-apk` が付きます。
+- **パソコン:** Android Studio でこのフォルダを開いて Build → Build APK。または `./gradlew :app:assembleDebug`。
+- 変換部分だけのテスト: `./gradlew -PcoreOnly=true :core:test`
+
+## スマホでの準備
+
+1. Health Sync で、Huawei Health → Health Connect の向きに、歩数・睡眠・心拍の同期をオンにする。
+2. APK を入れて Zepp Bridge を開く。
+3. 「Zepp Lifeにサインイン」。メールか電話番号なら上のボタン、Xiaomi アカウントなら「Zeppのページでサインイン」。
+   パスワードはアプリに保存しません。残すのは Zepp のトークンだけで、スマホのキーストアで暗号化します。
+4. 「読み取りを許可する」で Health Connect の許可を出す(バックグラウンド読み取りも)。
+5. 「データの提供元を調べる」で、Health Sync(nl.appyhapps.healthsync)が出ているか見る。
+6. 「昨日のデータを見る」で中身を確かめてから、「昨日の分だけ送る(テスト)」。
+7. Zepp Life を開いて昨日の歩数・睡眠・心拍を確かめる。
+8. 問題なければ「自動同期をオンにする」(6時間ごとに直近の日数ぶん)。
+
+## 仕組みの出どころ
+
+通信の形は次の公開プロジェクトの読み書きから組み立てました:
+fenglizi38/Zepp-Steps-Automation、weihuiyong-coder/Zepp-Life-Steps、greymon226/Zepp-Life(docs/zepp-life-api.md)、
+bentasker/zepp_to_influxdb、rounakdatta/zepp-life-mcp、micw/hacking-mifit-api、Gadgetbridge の HuamiConst。
+
+## 構成
+
+- `core/` 送るデータの組み立て、Zepp との通信、解析(普通の Kotlin、テストあり)
+- `app/` Android の画面、Health Connect の読み取り、自動同期
