@@ -83,7 +83,7 @@ class MainActivity : ComponentActivity() {
 
         section("1. Zepp Lifeにサインイン")
         button("メールか電話番号でサインイン") { showPasswordLogin() }
-        button("Zeppのページでサインイン(Xiaomiアカウントもこちら)") { webLoginLauncher.launch(Intent(this, WebLoginActivity::class.java)) }
+        button("Zeppのページでサインイン(Xiaomiアカウント用、Googleは不可)") { webLoginLauncher.launch(Intent(this, WebLoginActivity::class.java)) }
         button("サインアウト") {
             store.session = null
             store.autoSync = false

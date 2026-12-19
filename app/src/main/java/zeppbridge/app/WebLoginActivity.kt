@@ -23,7 +23,7 @@ class WebLoginActivity : Activity() {
         super.onCreate(savedInstanceState)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val hint = TextView(this).apply {
-            text = "Zepp Lifeと同じアカウントでサインインしてください。終わると自動で戻ります。戻らないときは下のボタンを押してください。"
+            text = "Zepp Lifeと同じアカウントでサインインしてください。終わると自動で戻ります。戻らないときは下のボタンを押してください。\nGoogleでのサインインはこの画面では使えません(Googleがアプリ内の画面を断るため)。Googleで使っている場合は、Zeppのアカウントにメールとパスワードを設定して、前の画面の「メールか電話番号でサインイン」を使ってください。"
             setPadding(24, 16, 24, 8)
         }
         val done = Button(this).apply {
