@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -26,3 +29,12 @@ jobs:
         with:
           name: zepp-bridge-apk
           path: app/build/outputs/apk/debug/*.apk
+      - name: Put the APK on the "latest" release for easy download
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk zepp-bridge.apk
+          gh release view latest >/dev/null 2>&1 \
+            || gh release create latest --title "Zepp Bridge (latest build)" --notes "Built automatically from main." --prerelease
+          gh release upload latest zepp-bridge.apk --clobber
