@@ -49,7 +49,7 @@ class WebLoginActivity : Activity() {
         if (mode == MODE_ZEPP) {
             root.addView(Button(this).apply {
                 text = "サインインが終わった"
-                setOnClickListener { if (!tryCookies()) hintView.text = "まだトークンが見つかりません。ページでサインインを終えてからもう一度押してください。" }
+                setOnClickListener { if (!tryCookies()) searchPageStorage(report = true) }
             })
         }
         root.addView(Button(this).apply {
@@ -70,7 +70,7 @@ class WebLoginActivity : Activity() {
             }
 
             override fun onPageFinished(view: WebView, url: String) {
-                if (mode == MODE_ZEPP) tryCookies()
+                if (mode == MODE_ZEPP && !tryCookies()) searchPageStorage(report = false)
                 if (url.contains("accounts.google.com")) {
                     hintView.text = "Googleはこの画面でのサインインを受け付けません。前の画面の「Googleで入る(Chromeを使う)」を使ってください。"
                 }
@@ -104,6 +104,31 @@ class WebLoginActivity : Activity() {
             return true
         }
         return false
+    }
+
+    /**
+     * Zepp's newer web pages may keep the sign-in in the page's storage instead of a cookie.
+     * Reads cookies, localStorage and sessionStorage of the page and looks for an app token.
+     * With [report], shows which names were found (never their values) so a miss can be diagnosed.
+     */
+    private fun searchPageStorage(report: Boolean) {
+        if (finished) return
+        val js = "(function(){var o={c:document.cookie,l:{},s:{}};try{for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);o.l[k]=localStorage.getItem(k)}}catch(e){}" +
+            "try{for(var j=0;j<sessionStorage.length;j++){var q=sessionStorage.key(j);o.s[q]=sessionStorage.getItem(q)}}catch(e){}return JSON.stringify(o)})()"
+        web.evaluateJavascript(js) { raw ->
+            if (finished) return@evaluateJavascript
+            val text = TokenParsing.unquoteJs(raw ?: "")
+            val found = TokenParsing.fromAnyText(text)
+            if (found != null) {
+                finished = true
+                setResult(RESULT_OK, Intent().putExtra(EXTRA_TOKEN, found.first).putExtra(EXTRA_USER_ID, found.second))
+                finish()
+            } else if (report) {
+                val names = TokenParsing.storageNames(text)
+                hintView.text = "まだサインインの情報が見つかりません。ページでサインインを終えてから、もう一度押してください。\n" +
+                    "ページ: ${web.url?.substringBefore('?') ?: "?"}\n見つかった項目名: ${names.ifBlank { "なし" }}"
+            }
+        }
     }
 
     private fun tryCookies(): Boolean {
@@ -143,8 +168,32 @@ class WebLoginActivity : Activity() {
     }
 }
 
-/** Reads a Zepp app token and user id from cookies. */
+/** Reads a Zepp app token and user id from cookies or page storage. */
 object TokenParsing {
+    /** evaluateJavascript returns a JSON string literal; undo that quoting. */
+    fun unquoteJs(raw: String): String {
+        if (raw.length < 2 || !raw.startsWith("\"")) return raw
+        return raw.substring(1, raw.length - 1).replace("\\\"", "\"").replace("\\\\", "\\")
+    }
+
+    /** Finds an app token (and user id) anywhere in a text such as cookies or stored JSON. */
+    fun fromAnyText(text: String): Pair<String, String?>? {
+        fromCookies(Regex("\"c\":\"([^\"]*)\"").find(text)?.groupValues?.get(1) ?: "")?.let { return it }
+        val flat = text.replace("\\\"", "\"").replace("\\", "")
+        val token = Regex("\"?(?:app_token|apptoken|appToken)\"?\s*[:=]\s*\"?([A-Za-z0-9_\-.~+/=]{20,})").find(flat)?.groupValues?.get(1) ?: return null
+        val uid = Regex("\"?(?:user_id|userid|userId|uid)\"?\s*[:=]\s*\"?(\\d{5,})").find(flat)?.groupValues?.get(1)
+        return token to uid
+    }
+
+    /** Cookie and storage names only, for a diagnosis line. */
+    fun storageNames(text: String): String {
+        val cookies = Regex("\"c\":\"([^\"]*)\"").find(text)?.groupValues?.get(1).orEmpty()
+            .split(';').map { it.trim().substringBefore('=') }.filter { it.isNotBlank() }
+        val keys = Regex("\"([A-Za-z0-9_\-.:]{2,60})\":").findAll(text).map { it.groupValues[1] }
+            .filter { it != "c" && it != "l" && it != "s" }.toList()
+        return (cookies + keys).distinct().take(25).joinToString()
+    }
+
     /** Returns (appToken, userId?) from a cookie header. */
     fun fromCookies(cookies: String): Pair<String, String?>? {
         val map = cookies.split(';').mapNotNull {
