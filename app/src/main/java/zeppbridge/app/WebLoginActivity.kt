@@ -30,12 +30,15 @@ class WebLoginActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var hintView: TextView
     private var mode = MODE_ZEPP
+    private var client = zeppbridge.core.XiaomiClient.ZEPP_LIFE
     private var finished = false
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_XIAOMI
+        client = runCatching { zeppbridge.core.XiaomiClient.valueOf(intent.getStringExtra(EXTRA_CLIENT) ?: "") }
+            .getOrDefault(zeppbridge.core.XiaomiClient.ZEPP_LIFE)
         if (mode != MODE_XIAOMI) {
             // The Zepp web route opened Zepp's account-management page (erase data, delete account).
             // It is removed; only Xiaomi's own sign-in page is ever shown here.
@@ -96,7 +99,7 @@ class WebLoginActivity : Activity() {
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (request.isForMainFrame && !finished && !request.url.toString().startsWith(ZeppClient.XIAOMI_REDIRECT)) {
+                if (request.isForMainFrame && !finished && !request.url.toString().startsWith(client.redirect)) {
                     hintView.text = "ページを開けませんでした(${error.description})。通信を確かめて、やり直してください。"
                 }
             }
@@ -104,7 +107,7 @@ class WebLoginActivity : Activity() {
         root.addView(web, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         root.padForSystemBars()
         setContentView(root)
-        web.loadUrl(ZeppClient.XIAOMI_AUTHORIZE_URL)
+        web.loadUrl(client.authorizeUrl)
     }
 
     /** Only Xiaomi's sign-in pages may load here; never Zepp's account pages. */
@@ -118,14 +121,14 @@ class WebLoginActivity : Activity() {
     /** Returns true when the URL was ours to handle (the page should not load it). */
     private fun handleUrl(url: String): Boolean {
         if (finished) return true
-        if (mode == MODE_XIAOMI && url.startsWith(ZeppClient.XIAOMI_REDIRECT)) {
+        if (mode == MODE_XIAOMI && url.startsWith(client.redirect)) {
             val q = ZeppClient.queryParams(url)
             val code = q["code"]
             if (code.isNullOrBlank()) {
                 fail("Xiaomiからコードが返ってきませんでした(${q["error"] ?: q.keys.joinToString().ifBlank { "理由不明" }})。")
             } else {
                 finished = true
-                setResult(RESULT_OK, Intent().putExtra(EXTRA_XIAOMI_CODE, code))
+                setResult(RESULT_OK, Intent().putExtra(EXTRA_XIAOMI_CODE, code).putExtra(EXTRA_CLIENT, client.name))
                 finish()
             }
             return true
@@ -187,10 +190,11 @@ class WebLoginActivity : Activity() {
         const val EXTRA_TOKEN = "token"
         const val EXTRA_USER_ID = "user_id"
         const val EXTRA_XIAOMI_CODE = "xiaomi_code"
+        const val EXTRA_CLIENT = "client"
         const val EXTRA_ERROR = "error"
 
-        fun intent(context: Context, mode: String) =
-            Intent(context, WebLoginActivity::class.java).putExtra(EXTRA_MODE, mode)
+        fun intent(context: Context, mode: String, client: zeppbridge.core.XiaomiClient = zeppbridge.core.XiaomiClient.ZEPP_LIFE) =
+            Intent(context, WebLoginActivity::class.java).putExtra(EXTRA_MODE, mode).putExtra(EXTRA_CLIENT, client.name)
     }
 }
 

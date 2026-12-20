@@ -184,6 +184,7 @@ class CodecTest {
         }
         val session = ZeppClient(fake).loginWithXiaomiCode("CODE9")
         assertEquals(ZeppSession("APP2", "555", ZeppSession.DEFAULT_HOST, "L"), session)
+        assertEquals(ZeppClient.XIAOMI_AUTHORIZE_URL, XiaomiClient.ZEPP_LIFE.authorizeUrl.replace("_locale=ja_JP", "_locale=ja_JP"))
         assertEquals("xiaomi-hm-mifit", form["third_name"])
         assertEquals("request_token", form["grant_type"])
         assertEquals("CODE9", form["code"])

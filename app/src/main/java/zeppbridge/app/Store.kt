@@ -26,17 +26,17 @@ class Store(context: Context) {
             val uid = prefs.getString("user_id", null) ?: return null
             val host = hostOverride.ifBlank { prefs.getString("host", null) ?: ZeppSession.DEFAULT_HOST }
             val lt = prefs.getString("login_token", null)?.let { decrypt(it) }
-            return ZeppSession(token, uid, host, lt, prefs.getBoolean("web", false))
+            return ZeppSession(token, uid, host, lt, prefs.getBoolean("web", false), prefs.getString("app_name", null) ?: ZeppSession.ZEPP_LIFE_APP)
         }
         set(value) {
             val e = prefs.edit()
             if (value == null) {
-                e.remove("token").remove("user_id").remove("host").remove("login_token").remove("web")
+                e.remove("token").remove("user_id").remove("host").remove("login_token").remove("web").remove("app_name")
             } else {
                 e.putString("token", encrypt(value.appToken))
                     .putString("user_id", value.userId)
                     .putString("host", value.host)
-                e.putBoolean("web", value.web)
+                e.putBoolean("web", value.web).putString("app_name", value.appName)
                 val lt = value.loginToken
                 if (lt != null) e.putString("login_token", encrypt(lt)) else e.remove("login_token")
             }

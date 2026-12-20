@@ -18,6 +18,44 @@ import java.net.URLEncoder
 import java.time.LocalDate
 import java.util.UUID
 
+/**
+ * Ways to turn a Xiaomi sign-in into a Zepp session. Zepp allows one sign-in per app, so signing in
+ * as Zepp Life signs the Zepp Life app out. The other two stand for the Zepp (Amazfit) app instead,
+ * to test whether Zepp Life then stays signed in.
+ */
+enum class XiaomiClient(
+    val label: String,
+    val clientId: String,
+    val redirect: String,
+    val appName: String,
+    val appVersion: String,
+    val source: String,
+    val thirdName: String,
+) {
+    /** Zepp Life's own Xiaomi client (as MiFit-Hack-API uses). */
+    ZEPP_LIFE(
+        "Zepp Lifeとして", "428135909242707968", "https://api-mifit-cn.huami.com/huami.health.loginview.do_not",
+        ZeppSession.ZEPP_LIFE_APP, "6.12.0", "com.xiaomi.hm.health:6.12.0:50818", "xiaomi-hm-mifit",
+    ),
+
+    /** Same Xiaomi page, but the Zepp session is requested for the Zepp app. */
+    ZEPP_LIFE_CODE_AS_ZEPP(
+        "Zeppアプリとして(Zepp Lifeの入口)", "428135909242707968", "https://api-mifit-cn.huami.com/huami.health.loginview.do_not",
+        ZeppSession.ZEPP_APP, "9.12.5", "com.huami.watch.hmwatchmanager:9.12.5:151689", "xiaomi-hm-mifit",
+    ),
+
+    /** The Zepp app's own Xiaomi client (as huami-token used until Nov 2025). */
+    ZEPP_APP(
+        "Zeppアプリとして(Zeppの入口)", "2882303761517383915", "https://hm.xiaomi.com/watch.do",
+        ZeppSession.ZEPP_APP, "9.12.5", "com.huami.watch.hmwatchmanager:9.12.5:151689", "mi-watch",
+    );
+
+    val authorizeUrl: String
+        get() = "https://account.xiaomi.com/oauth2/authorize?skip_confirm=false&client_id=$clientId&pt=" +
+            (if (this == ZEPP_APP) "0" else "1") +
+            "&scope=1+6000+16001+20000&redirect_uri=${java.net.URLEncoder.encode(redirect, "UTF-8")}&_locale=ja_JP&response_type=code"
+}
+
 /** What the app keeps after a sign-in. Never contains the password. */
 data class ZeppSession(
     val appToken: String,
@@ -32,9 +70,13 @@ data class ZeppSession(
      * the web sign-in is how other tools read the account while the app stays signed in.
      */
     val web: Boolean = false,
+    /** The app this sign-in stands for. Zepp keeps one sign-in per app, so this decides which app is signed out. */
+    val appName: String = ZEPP_LIFE_APP,
 ) {
     companion object {
         const val DEFAULT_HOST = "api-mifit.huami.com"
+        const val ZEPP_LIFE_APP = "com.xiaomi.hm.health"
+        const val ZEPP_APP = "com.huami.midong"
     }
 }
 
@@ -53,7 +95,8 @@ class ZeppClient(
     private val json = Json { ignoreUnknownKeys = true }
 
     private fun sessionHeaders(session: ZeppSession): Map<String, String> =
-        appHeaders + ("apptoken" to session.appToken) + (if (session.web) mapOf("appplatform" to "web") else emptyMap())
+        appHeaders + mapOf("apptoken" to session.appToken, "app_name" to session.appName) +
+            (if (session.web) mapOf("appplatform" to "web") else emptyMap())
 
     private val appHeaders = mapOf(
         "user-agent" to "MiFit/6.12.0 (MCE16; Android 16; Density/1.5)",
@@ -144,14 +187,14 @@ class ZeppClient(
      * which sends the browser to [XIAOMI_REDIRECT] with ?code=... . This is how the Zepp Life (Mi Fit)
      * app itself signs in with a Xiaomi account (third_name xiaomi-hm-mifit, grant request_token).
      */
-    fun loginWithXiaomiCode(code: String, countryCode: String = "JP"): ZeppSession {
+    fun loginWithXiaomiCode(code: String, countryCode: String = "JP", client: XiaomiClient = XiaomiClient.ZEPP_LIFE): ZeppSession {
         val res = http.request(
             method = "POST",
             url = "https://account.huami.com/v2/client/login",
-            headers = appHeaders + ("content-type" to FORM),
+            headers = appHeaders + mapOf("content-type" to FORM, "app_name" to client.appName),
             body = form(
-                "app_name" to "com.xiaomi.hm.health",
-                "app_version" to "6.12.0",
+                "app_name" to client.appName,
+                "app_version" to client.appVersion,
                 "code" to code,
                 "country_code" to countryCode,
                 "device_id" to "02:00:00:00:00:00",
@@ -159,8 +202,8 @@ class ZeppClient(
                 "dn" to "account.huami.com,api-user.huami.com,api-watch.huami.com,api-analytics.huami.com,app-analytics.huami.com,api-mifit.huami.com",
                 "grant_type" to "request_token",
                 "allow_registration" to "false",
-                "source" to "com.xiaomi.hm.health:6.12.0:50818",
-                "third_name" to "xiaomi-hm-mifit",
+                "source" to client.source,
+                "third_name" to client.thirdName,
                 "lang" to "ja",
             ),
         )
@@ -180,8 +223,8 @@ class ZeppClient(
         val userId = tokenInfo.str("user_id") ?: throw ZeppException("ユーザーIDが返ってきませんでした。")
         val appToken = tokenInfo.str("app_token") ?: fetchAppToken(tokenInfo.str("login_token"))
         val host = pickHost(obj)
-        log("Xiaomiでサインイン成功 (host=$host)")
-        return ZeppSession(appToken = appToken, userId = userId, host = host, loginToken = tokenInfo.str("login_token"))
+        log("Xiaomiでサインイン成功 (${client.label}, host=$host)")
+        return ZeppSession(appToken = appToken, userId = userId, host = host, loginToken = tokenInfo.str("login_token"), appName = client.appName)
     }
 
     /** Gets a new app token with the session's login token. Returns null when that is not possible. */

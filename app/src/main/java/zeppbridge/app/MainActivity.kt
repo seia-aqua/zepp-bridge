@@ -17,6 +17,7 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import zeppbridge.core.XiaomiClient
 import zeppbridge.core.ZeppClient
 import zeppbridge.core.ZeppSession
 import java.time.LocalDate
@@ -45,11 +46,16 @@ class MainActivity : ComponentActivity() {
         when {
             xiaomiCode != null -> {
                 val thenSend = sendAfterLogin
+                val client = runCatching { XiaomiClient.valueOf(data.getStringExtra(WebLoginActivity.EXTRA_CLIENT) ?: "") }
+                    .getOrDefault(XiaomiClient.ZEPP_LIFE)
                 sendAfterLogin = false
                 runIo(if (thenSend) "サインインして送っています…" else "XiaomiのサインインをZeppに渡しています…", errorTitle = "Xiaomiでのサインインに失敗") {
-                    val session = ZeppClient(log = ::logFromIo).loginWithXiaomiCode(xiaomiCode)
+                    val session = ZeppClient(log = ::logFromIo).loginWithXiaomiCode(xiaomiCode, client = client)
                     store.session = session
-                    if (!thenSend) return@runIo "サインインしました(ID ${session.userId})。"
+                    if (!thenSend) {
+                        return@runIo if (client == XiaomiClient.ZEPP_LIFE) "サインインしました(ID ${session.userId})。"
+                        else "サインインしました(${client.label}、ID ${session.userId})。\nZepp Lifeを開いて、サインインしたままか見てください。そのあと「昨日の分だけ送る(テスト)」を試してください。"
+                    }
                     val lines = ArrayList<String>()
                     val engine = SyncEngine(this) { lines += it; logFromIo(it) }
                     val ok = engine.sync(engine.lastDays())
@@ -138,6 +144,15 @@ class MainActivity : ComponentActivity() {
             webLoginLauncher.launch(WebLoginActivity.intent(this, WebLoginActivity.MODE_XIAOMI))
         }
         button("Xiaomiアカウントでサインインだけする") { webLoginLauncher.launch(WebLoginActivity.intent(this, WebLoginActivity.MODE_XIAOMI)) }
+        col.addView(TextView(this).apply {
+            text = "試験: Zeppアプリとしてサインインすると、Zepp Lifeが切れずに済むかもしれません。入れたら、Zepp Lifeがサインインしたままか見てください。"
+        })
+        button("試験A: Zeppアプリとして入る(Zepp Lifeの入口)") {
+            webLoginLauncher.launch(WebLoginActivity.intent(this, WebLoginActivity.MODE_XIAOMI, XiaomiClient.ZEPP_LIFE_CODE_AS_ZEPP))
+        }
+        button("試験B: Zeppアプリとして入る(Zeppの入口)") {
+            webLoginLauncher.launch(WebLoginActivity.intent(this, WebLoginActivity.MODE_XIAOMI, XiaomiClient.ZEPP_APP))
+        }
         button("Googleで入る(Chromeを使う)") { showGoogleSteps() }
         button("Zeppのメールか電話番号でサインイン(Zepp Lifeが切れる)") { showPasswordLogin() }
         button("サインアウト") {
@@ -219,7 +234,7 @@ class MainActivity : ComponentActivity() {
 
     private fun refreshStatus() {
         val session = store.session
-        val zepp = if (session == null) "Zepp: 未サインイン" else "Zepp: サインイン済み (ID ${session.userId} / ${session.host} / ${if (session.web) "Webとして" else "アプリとして"})"
+        val zepp = if (session == null) "Zepp: 未サインイン" else "Zepp: サインイン済み (ID ${session.userId} / ${session.host} / ${if (session.web) "Webとして" else if (session.appName == ZeppSession.ZEPP_APP) "Zeppアプリとして" else "Zepp Lifeとして"})"
         val hc = if (!health.isAvailable()) "Health Connect: 使えません(インストールか更新が必要)" else "Health Connect: 使えます"
         status.text = "$zepp\n$hc\n提供元: ${store.originPackage.ifBlank { "すべて" }}"
         autoButton.text = if (store.autoSync) "自動同期をオフにする(今はオン・6時間ごと)" else "自動同期をオンにする(今はオフ)"
