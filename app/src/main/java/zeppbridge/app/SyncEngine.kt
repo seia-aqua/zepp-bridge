@@ -134,6 +134,17 @@ class SyncEngine(context: Context, private val log: (String) -> Unit) {
     /** Reads what Zepp holds for recent days and explains it, to check the guessed parts. */
     suspend fun analyse(days: Long = 30): String {
         val session = store.session ?: return "Zeppにサインインしていません。"
+        return try {
+            analyseWith(session, days)
+        } catch (e: ZeppException) {
+            if (!e.tokenExpired) throw e
+            log(e.message ?: "Zeppのサインインが切れました。")
+            val renewed = zepp.refresh(session)?.also { store.session = it } ?: silentRelogin() ?: throw e
+            analyseWith(renewed, days)
+        }
+    }
+
+    private suspend fun analyseWith(session: ZeppSession, days: Long): String {
         val to = LocalDate.now(zone)
         val recent = zepp.readBandData(session, to.minusDays(days), to, "detail")
         val out = StringBuilder()
