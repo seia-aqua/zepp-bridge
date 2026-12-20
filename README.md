@@ -45,7 +45,8 @@ Android Studio か GitHub Actions で作れます。
 1. Health Sync で、Huawei Health → Health Connect の向きに、歩数・睡眠・心拍の同期をオンにする。
 2. APK を入れて Zepp Bridge を開く。
 3. 「Zepp Lifeにサインイン」。Zepp Life に入るときと同じ方法を選ぶ。
-   - Xiaomi アカウント: 「Xiaomiアカウントでサインイン」。Zepp Life 自身と同じ Xiaomi の入口(xiaomi-hm-mifit)を使います。
+   - Xiaomi アカウント: 「Xiaomiアカウントでサインイン」。Zepp Life と同じ Xiaomi の入口(xiaomi-hm-mifit)を通り、
+     Zepp アプリとしてサインインします。
    - Google: 「Googleで入る(Chromeを使う)」。Google はアプリ内の画面でのサインインを断るので、Chrome でサインインして
      ブックマークに入れた短いコードでアプリに渡します(Gadgetbridge が Zepp の鍵を取り出すのと同じ Cookie を読みます)。
    - Zepp 独自のメール・電話番号: 「Zeppのメールか電話番号でサインイン」。
@@ -56,12 +57,12 @@ Android Studio か GitHub Actions で作れます。
 7. Zepp Life を開いて昨日の歩数・睡眠・心拍を確かめる。
 8. 問題なければ「自動同期をオンにする」(6時間ごとに直近の日数ぶん)。
 
-## Zepp Life と同時には使えない
+## Zepp Life と同時に使う
 
-Zepp は1つのアカウントで同時に1か所しかサインインできません。Zepp Bridge でサインインすると Zepp Life が切れ、
-Zepp Life でサインインし直すと Zepp Bridge が切れます。そのため自動同期は使えず、
-「Xiaomiでサインインして送る」→ Zepp Life でサインインし直す、の順で使います。
-Zepp Life はサインインし直したときにサーバーの記録を読み込むので、送った分はそこで表示されます。
+Zepp は同じアプリとしては1か所しかサインインできません。Zepp Life と同じ「Zepp Life として」サインインすると、
+どちらかが切れます。Zepp Bridge は Xiaomi でサインインしたあと「Zepp アプリ(com.huami.midong)として」
+Zepp に入るので、Zepp Life はサインインしたまま使えます(2026年12月20日に実機で確認)。
+送った分は Zepp のサーバーに入り、Zepp Life はサインインし直したときなどにサーバーから読み込みます。
 
 以前あった「Zeppのページでサインイン」は、Zepp のアカウント管理ページ(データ消去・アカウント削除)に
 つながったため取り除きました。

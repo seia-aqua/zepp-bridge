@@ -221,7 +221,7 @@ class ZeppClient(
             throw ZeppException(hint, res.status)
         }
         val userId = tokenInfo.str("user_id") ?: throw ZeppException("ユーザーIDが返ってきませんでした。")
-        val appToken = tokenInfo.str("app_token") ?: fetchAppToken(tokenInfo.str("login_token"))
+        val appToken = tokenInfo.str("app_token") ?: fetchAppToken(tokenInfo.str("login_token"), client.appName)
         val host = pickHost(obj)
         log("Xiaomiでサインイン成功 (${client.label}, host=$host)")
         return ZeppSession(appToken = appToken, userId = userId, host = host, loginToken = tokenInfo.str("login_token"), appName = client.appName)
@@ -231,20 +231,20 @@ class ZeppClient(
     fun refresh(session: ZeppSession): ZeppSession? {
         val lt = session.loginToken ?: return null
         return try {
-            session.copy(appToken = fetchAppToken(lt)).also { log("Zeppのトークンを更新しました。") }
+            session.copy(appToken = fetchAppToken(lt, session.appName)).also { log("Zeppのトークンを更新しました。") }
         } catch (e: ZeppException) {
             log("トークンの更新に失敗: ${e.message}")
             null
         }
     }
 
-    private fun fetchAppToken(loginToken: String?): String {
+    private fun fetchAppToken(loginToken: String?, appName: String = ZeppSession.ZEPP_LIFE_APP): String {
         if (loginToken == null) throw ZeppException("ログイントークンが返ってきませんでした。")
         for (host in listOf("account.huami.com", "account-cn.huami.com")) {
             val res = http.request(
                 method = "GET",
-                url = "https://$host/v1/client/app_tokens?login_token=${enc(loginToken)}",
-                headers = appHeaders,
+                url = "https://$host/v1/client/app_tokens?app_name=${enc(appName)}&login_token=${enc(loginToken)}",
+                headers = appHeaders + ("app_name" to appName),
             )
             val token = (parseObject(res.body)?.get("token_info") as? JsonObject)?.str("app_token")
             if (res.status == 200 && token != null) return token

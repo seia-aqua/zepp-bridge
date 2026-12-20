@@ -136,21 +136,12 @@ class MainActivity : ComponentActivity() {
 
         section("1. Zepp Lifeにサインイン")
         col.addView(TextView(this).apply {
-            text = "Zeppは同時に1か所しかサインインできません。ここでサインインするとZepp Lifeが切れ、Zepp Lifeでサインインするとここが切れます。" +
-                "「サインインして送る」で送ったあと、Zepp Lifeでサインインし直すと、送った分がZepp Lifeに出ます。"
+            text = "Zeppは同じアプリとしては1か所しかサインインできません。Zepp BridgeはZeppアプリとしてサインインするので、Zepp Lifeはサインインしたまま使えます。"
         })
-        button("Xiaomiでサインインして送る(直近の日数ぶん)") {
-            sendAfterLogin = true
-            webLoginLauncher.launch(WebLoginActivity.intent(this, WebLoginActivity.MODE_XIAOMI))
-        }
-        button("Xiaomiアカウントでサインインだけする") { webLoginLauncher.launch(WebLoginActivity.intent(this, WebLoginActivity.MODE_XIAOMI)) }
-        col.addView(TextView(this).apply {
-            text = "試験: Zeppアプリとしてサインインすると、Zepp Lifeが切れずに済むかもしれません。入れたら、Zepp Lifeがサインインしたままか見てください。"
-        })
-        button("試験A: Zeppアプリとして入る(Zepp Lifeの入口)") {
+        button("Xiaomiアカウントでサインイン") {
             webLoginLauncher.launch(WebLoginActivity.intent(this, WebLoginActivity.MODE_XIAOMI, XiaomiClient.ZEPP_LIFE_CODE_AS_ZEPP))
         }
-        button("試験B: Zeppアプリとして入る(Zeppの入口)") {
+        button("予備: Xiaomiでサインイン(Zeppアプリの入口)") {
             webLoginLauncher.launch(WebLoginActivity.intent(this, WebLoginActivity.MODE_XIAOMI, XiaomiClient.ZEPP_APP))
         }
         button("Googleで入る(Chromeを使う)") { showGoogleSteps() }
@@ -234,7 +225,8 @@ class MainActivity : ComponentActivity() {
 
     private fun refreshStatus() {
         val session = store.session
-        val zepp = if (session == null) "Zepp: 未サインイン" else "Zepp: サインイン済み (ID ${session.userId} / ${session.host} / ${if (session.web) "Webとして" else if (session.appName == ZeppSession.ZEPP_APP) "Zeppアプリとして" else "Zepp Lifeとして"})"
+        val zepp = if (session == null) "Zepp: 未サインイン" else if (session.appName == ZeppSession.ZEPP_LIFE_APP && !session.web)
+            "Zepp: サインイン済み (ID ${session.userId} / Zepp Lifeとして。このままだとZepp Lifeと取り合いになるので、Xiaomiでサインインし直してください)" else "Zepp: サインイン済み (ID ${session.userId} / ${session.host} / ${if (session.web) "Webとして" else if (session.appName == ZeppSession.ZEPP_APP) "Zeppアプリとして" else "Zepp Lifeとして"})"
         val hc = if (!health.isAvailable()) "Health Connect: 使えません(インストールか更新が必要)" else "Health Connect: 使えます"
         status.text = "$zepp\n$hc\n提供元: ${store.originPackage.ifBlank { "すべて" }}"
         autoButton.text = if (store.autoSync) "自動同期をオフにする(今はオン・6時間ごと)" else "自動同期をオンにする(今はオフ)"
