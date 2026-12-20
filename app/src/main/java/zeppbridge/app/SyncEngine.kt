@@ -1,15 +1,20 @@
 package zeppbridge.app
 
 import android.content.Context
+import android.webkit.CookieManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import zeppbridge.core.Analysis
 import zeppbridge.core.BandDataCodec
 import zeppbridge.core.DayInput
+import zeppbridge.core.XiaomiClient
 import zeppbridge.core.ZeppClient
 import zeppbridge.core.ZeppException
+import zeppbridge.core.ZeppSession
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -100,7 +105,7 @@ class SyncEngine(context: Context, private val log: (String) -> Unit) {
             } catch (e: ZeppException) {
                 log("$date: ${e.message}")
                 if (e.tokenExpired) {
-                    val renewed = if (refreshed) null else zepp.refresh(session)
+                    val renewed = if (refreshed) null else (zepp.refresh(session) ?: silentRelogin())
                     refreshed = true
                     if (renewed != null) {
                         session = renewed
@@ -184,6 +189,35 @@ class SyncEngine(context: Context, private val log: (String) -> Unit) {
             }
         }
         return out.toString()
+    }
+
+    /**
+     * Signs in to Zepp again without a page, using the Xiaomi sign-in that this app's web view keeps.
+     * Zepp Life signs this app out when it is used; this brings the app back in without Zepp Life noticing.
+     */
+    suspend fun silentRelogin(): ZeppSession? {
+        val client = runCatching { XiaomiClient.valueOf(store.loginClient) }.getOrNull()
+        if (client == null) {
+            log("自動でサインインし直せません(Xiaomiで入ったときだけできます)。")
+            return null
+        }
+        val cookies = try {
+            withContext(Dispatchers.Main) { CookieManager.getInstance() }
+        } catch (e: Exception) {
+            log("自動でサインインし直せません(Webの記録を開けませんでした: ${e.javaClass.simpleName})。")
+            return null
+        }
+        log("Xiaomiの記録を使って、自動でサインインし直します…")
+        val code = zepp.xiaomiCodeSilently(client) { url -> cookies.getCookie(url) } ?: return null
+        return try {
+            val s = zepp.loginWithXiaomiCode(code, client = client, deviceId = store.loginDeviceId)
+            store.session = s
+            log("自動でサインインし直しました。")
+            s
+        } catch (e: ZeppException) {
+            log("自動のサインインし直しに失敗: ${e.message}")
+            null
+        }
     }
 
     private fun zeppSteps(session: zeppbridge.core.ZeppSession, date: LocalDate): Int? {

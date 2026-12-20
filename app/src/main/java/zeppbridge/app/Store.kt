@@ -83,6 +83,20 @@ class Store(context: Context) {
         get() = prefs.getString("login_route", "") ?: ""
         set(v) = prefs.edit().putString("login_route", v).apply()
 
+    /** The Xiaomi client of the last Xiaomi sign-in, so the app can sign in again by itself. Empty otherwise. */
+    var loginClient: String
+        get() = prefs.getString("login_client", "") ?: ""
+        set(v) = prefs.edit().putString("login_client", v).apply()
+
+    /** This app's own device address for Zepp sign-ins, so it is not the same "device" as Zepp Life. */
+    val loginDeviceId: String
+        get() {
+            prefs.getString("login_device_id", null)?.let { return it }
+            val id = ZeppClient.newLoginDeviceId()
+            prefs.edit().putString("login_device_id", id).apply()
+            return id
+        }
+
     var lastStatus: String
         get() = prefs.getString("last_status", "") ?: ""
         set(v) = prefs.edit().putString("last_status", v).apply()

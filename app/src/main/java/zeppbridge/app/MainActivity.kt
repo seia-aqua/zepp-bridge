@@ -1,5 +1,6 @@
 package zeppbridge.app
 
+import android.webkit.CookieManager
 import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
@@ -50,12 +51,14 @@ class MainActivity : ComponentActivity() {
                     .getOrDefault(XiaomiClient.ZEPP_LIFE)
                 sendAfterLogin = false
                 runIo(if (thenSend) "サインインして送っています…" else "XiaomiのサインインをZeppに渡しています…", errorTitle = "Xiaomiでのサインインに失敗") {
-                    val session = ZeppClient(log = ::logFromIo).loginWithXiaomiCode(xiaomiCode, client = client)
+                    val session = ZeppClient(log = ::logFromIo).loginWithXiaomiCode(xiaomiCode, client = client, deviceId = store.loginDeviceId)
                     store.session = session
-                    store.loginRoute = "Xiaomi・${client.label}"
+                    store.loginRoute = "Xiaomi・${client.label}・専用の端末ID"
+                    store.loginClient = client.name
+                    withContext(Dispatchers.Main) { CookieManager.getInstance().flush() }
                     if (!thenSend) {
                         return@runIo if (client == XiaomiClient.ZEPP_LIFE) "サインインしました(ID ${session.userId})。"
-                        else "サインインしました(${client.label}、ID ${session.userId})。\nZepp Lifeを開いて、サインインしたままか見てください。そのあと「昨日の分だけ送る(テスト)」を試してください。"
+                        else "サインインしました(${client.label}、ID ${session.userId})。\n${relogReadiness()}\nZepp Lifeを開いて少し使ってから、「昨日の分だけ送る(テスト)」を試してください。"
                     }
                     val lines = ArrayList<String>()
                     val engine = SyncEngine(this) { lines += it; logFromIo(it) }
@@ -63,7 +66,7 @@ class MainActivity : ComponentActivity() {
                     val sent = lines.any { it.contains(": 送りました") }
                     if (ok && sent) store.testPassed = true
                     (if (ok) "送り終わりました。" else "一部うまくいきませんでした。") +
-                        "\nZepp Lifeを開いてサインインし直すと、送った分が表示されます(このアプリのサインインはそこで切れます)。\n\n" +
+                        "\nZepp Lifeで送った日を開いて、表示されるか確かめてください。\n\n" +
                         lines.joinToString("\n")
                 }
             }
@@ -149,6 +152,7 @@ class MainActivity : ComponentActivity() {
         button("Zeppのメールか電話番号でサインイン(Zepp Lifeが切れる)") { showPasswordLogin() }
         button("サインアウト") {
             store.session = null
+            store.loginClient = ""
             store.autoSync = false
             SyncWorker.cancel(this)
             log("サインアウトしました。")
@@ -224,12 +228,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Whether the app can sign in again by itself; names only, never cookie values. */
+    private fun relogReadiness(): String {
+        if (store.loginClient.isBlank()) return "切れたときの自動サインイン: できません(Xiaomiで入ったときだけ)"
+        val names = runCatching { CookieManager.getInstance().getCookie("https://account.xiaomi.com") }.getOrNull()
+            ?.split(";")?.map { it.substringBefore('=').trim() } ?: emptyList()
+        return if ("passToken" in names) "切れたときの自動サインイン: できます(Xiaomiの記録あり)"
+        else "切れたときの自動サインイン: たぶんできません(Xiaomiの記録が見つかりません)"
+    }
+
     private fun refreshStatus() {
         val session = store.session
         val zepp = if (session == null) "Zepp: 未サインイン" else if (session.appName == ZeppSession.ZEPP_LIFE_APP && !session.web)
             "Zepp: サインイン済み (ID ${session.userId} / Zepp Lifeとして。このままだとZepp Lifeと取り合いになるので、Xiaomiでサインインし直してください)" else "Zepp: サインイン済み (ID ${session.userId} / ${session.host} / ${if (session.web) "Webとして" else if (session.appName == ZeppSession.ZEPP_APP) "Zeppアプリとして" else "Zepp Lifeとして"})"
         val hc = if (!health.isAvailable()) "Health Connect: 使えません(インストールか更新が必要)" else "Health Connect: 使えます"
-        status.text = "$zepp" + (if (session != null && store.loginRoute.isNotBlank()) "\n入り方: ${store.loginRoute}" else "") + "\n$hc\n提供元: ${store.originPackage.ifBlank { "すべて" }}"
+        status.text = "$zepp" + (if (session != null && store.loginRoute.isNotBlank()) "\n入り方: ${store.loginRoute}" else "") +
+            (if (session != null) "\n${relogReadiness()}" else "") + "\n$hc\n提供元: ${store.originPackage.ifBlank { "すべて" }}"
         autoButton.text = if (store.autoSync) "自動同期をオフにする(今はオン・6時間ごと)" else "自動同期をオンにする(今はオフ)"
         if (health.isAvailable()) {
             lifecycleScope.launch {
@@ -263,8 +277,10 @@ class MainActivity : ComponentActivity() {
                 val a = account.text.toString()
                 val p = password.text.toString()
                 runIo("サインイン中…", errorTitle = "メールか電話番号でのサインインに失敗") {
-                    val session = ZeppClient(log = ::logFromIo).login(a, p)
+                    val session = ZeppClient(log = ::logFromIo).login(a, p, deviceId = store.loginDeviceId)
                     store.session = session
+                    store.loginClient = ""
+                    store.loginRoute = "Zeppのメールか電話番号"
                     "サインインしました(ID ${session.userId})。"
                 }
             }

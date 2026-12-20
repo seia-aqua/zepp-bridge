@@ -108,7 +108,7 @@ class ZeppClient(
      * The password goes only to Huami's sign-in server and is not kept.
      * Accounts that sign in with a Xiaomi account need [ZeppSession] from the web sign-in instead.
      */
-    fun login(account: String, password: String, countryCode: String = "JP"): ZeppSession {
+    fun login(account: String, password: String, countryCode: String = "JP", deviceId: String = SHARED_DEVICE_ID): ZeppSession {
         val acct = account.trim()
         val isPhone = Regex("^\\+?\\d{6,}$").matches(acct)
         val name = if (isPhone && !acct.startsWith("+")) "+$acct" else acct
@@ -158,7 +158,7 @@ class ZeppClient(
                     "app_version" to "6.12.0",
                     "code" to access,
                     "country_code" to country,
-                    "device_id" to "02:00:00:00:00:00",
+                    "device_id" to deviceId,
                     "device_model" to "android_phone",
                     "dn" to "account.huami.com,api-user.huami.com,api-watch.huami.com,api-analytics.huami.com,app-analytics.huami.com,api-mifit.huami.com",
                     "grant_type" to "access_token",
@@ -187,7 +187,12 @@ class ZeppClient(
      * which sends the browser to [XIAOMI_REDIRECT] with ?code=... . This is how the Zepp Life (Mi Fit)
      * app itself signs in with a Xiaomi account (third_name xiaomi-hm-mifit, grant request_token).
      */
-    fun loginWithXiaomiCode(code: String, countryCode: String = "JP", client: XiaomiClient = XiaomiClient.ZEPP_LIFE): ZeppSession {
+    fun loginWithXiaomiCode(
+        code: String,
+        countryCode: String = "JP",
+        client: XiaomiClient = XiaomiClient.ZEPP_LIFE,
+        deviceId: String = SHARED_DEVICE_ID,
+    ): ZeppSession {
         val res = http.request(
             method = "POST",
             url = "https://account.huami.com/v2/client/login",
@@ -197,7 +202,7 @@ class ZeppClient(
                 "app_version" to client.appVersion,
                 "code" to code,
                 "country_code" to countryCode,
-                "device_id" to "02:00:00:00:00:00",
+                "device_id" to deviceId,
                 "device_model" to "android_phone",
                 "dn" to "account.huami.com,api-user.huami.com,api-watch.huami.com,api-analytics.huami.com,app-analytics.huami.com,api-mifit.huami.com",
                 "grant_type" to "request_token",
@@ -223,8 +228,49 @@ class ZeppClient(
         val userId = tokenInfo.str("user_id") ?: throw ZeppException("ユーザーIDが返ってきませんでした。")
         val appToken = tokenInfo.str("app_token") ?: fetchAppToken(tokenInfo.str("login_token"), client.appName)
         val host = pickHost(obj)
-        log("Xiaomiでサインイン成功 (${client.label}, host=$host)")
+        log("Xiaomiでサインイン成功 (${client.label}, host=$host, 端末ID ${if (deviceId == SHARED_DEVICE_ID) "共通" else "専用"})")
         return ZeppSession(appToken = appToken, userId = userId, host = host, loginToken = tokenInfo.str("login_token"), appName = client.appName)
+    }
+
+    /**
+     * Asks Xiaomi for a new sign-in code without showing a page, using the Xiaomi sign-in that the
+     * phone's web view already keeps. [cookiesFor] gives the web view's cookies for a URL.
+     * Only https Xiaomi hosts are ever contacted; the cookies go nowhere else.
+     * Returns the code, or null with the reason logged (for example Xiaomi wants the page shown).
+     */
+    fun xiaomiCodeSilently(client: XiaomiClient, cookiesFor: (String) -> String?): String? {
+        val jar = CookieJar()
+        var url = client.authorizeUrl.replace("skip_confirm=false", "skip_confirm=true")
+        repeat(12) {
+            if (url.startsWith(client.redirect)) {
+                val q = queryParams(url)
+                val code = q["code"]
+                if (code.isNullOrBlank()) log("Xiaomiの自動サインイン: コードがありません(${q["error"] ?: "理由不明"})")
+                return code
+            }
+            if (!isXiaomiHost(url)) {
+                log("Xiaomiの自動サインイン: Xiaomi以外へ進もうとしたので止めました(${hostOf(url)})")
+                return null
+            }
+            val cookie = jar.headerFor(url, cookiesFor(url))
+            val res = http.request(
+                method = "GET",
+                url = url,
+                headers = mapOf("user-agent" to BROWSER_UA) + (if (cookie.isBlank()) emptyMap() else mapOf("cookie" to cookie)),
+                followRedirects = false,
+            )
+            res.headers["set-cookie"]?.split("\n")?.forEach { jar.add(url, it) }
+            val location = res.headers["location"]
+            if (res.status in 300..399 && location != null) {
+                url = java.net.URI(url).resolve(location).toString()
+            } else {
+                val path = runCatching { java.net.URI(url).path }.getOrNull() ?: "?"
+                log("Xiaomiの自動サインイン: 画面での操作が必要でした(HTTP ${res.status}、${hostOf(url)}$path)")
+                return null
+            }
+        }
+        log("Xiaomiの自動サインイン: 転送が多すぎました")
+        return null
     }
 
     /** Gets a new app token with the session's login token. Returns null when that is not possible. */
@@ -381,6 +427,27 @@ class ZeppClient(
                 "&_locale=ja_JP&response_type=code"
 
         /** A random 16-hex-digit device id for this install. */
+        /** What Android reports as a Wi-Fi address to every app; Zepp Life on the same phone sends it too. */
+        const val SHARED_DEVICE_ID = "02:00:00:00:00:00"
+        const val BROWSER_UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
+
+        /** A device address of our own, so this app's sign-in is not the same "device" as Zepp Life's. */
+        fun newLoginDeviceId(): String {
+            val r = java.security.SecureRandom()
+            val bytes = ByteArray(6).also { r.nextBytes(it) }
+            bytes[0] = ((bytes[0].toInt() and 0xFC) or 0x02).toByte() // locally administered, unicast
+            if (bytes.drop(1).all { it.toInt() == 0 }) bytes[5] = 1
+            return bytes.joinToString(":") { "%02X".format(it.toInt() and 0xFF) }
+        }
+
+        fun hostOf(url: String): String = runCatching { java.net.URI(url).host }.getOrNull() ?: "?"
+
+        fun isXiaomiHost(url: String): Boolean {
+            val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return false
+            val host = uri.host ?: return false
+            return uri.scheme == "https" && (host == "xiaomi.com" || host.endsWith(".xiaomi.com") || host == "mi.com" || host.endsWith(".mi.com"))
+        }
+
         fun newDeviceId(): String = UUID.randomUUID().toString().replace("-", "").take(16).uppercase()
     }
 }
@@ -388,6 +455,41 @@ class ZeppClient(
 internal fun JsonObject.str(key: String): String? {
     val e: JsonElement = this[key] ?: return null
     return (e as? JsonPrimitive)?.contentOrNull
+}
+
+/** Cookies picked up along a redirect chain, kept per host (or domain when the cookie names one). */
+internal class CookieJar {
+    private data class Entry(val domain: String, val hostOnly: Boolean, val name: String, val value: String)
+    private val entries = mutableListOf<Entry>()
+
+    fun add(url: String, setCookie: String) {
+        val host = ZeppClient.hostOf(url).lowercase()
+        val parts = setCookie.split(";").map { it.trim() }
+        val nv = parts.firstOrNull() ?: return
+        val eq = nv.indexOf('=')
+        if (eq <= 0) return
+        val name = nv.substring(0, eq).trim()
+        val value = nv.substring(eq + 1).trim()
+        val domainAttr = parts.drop(1).firstOrNull { it.lowercase().startsWith("domain=") }
+            ?.substringAfter('=')?.trim()?.trimStart('.')?.lowercase()
+        val domain = if (domainAttr != null && (host == domainAttr || host.endsWith(".$domainAttr"))) domainAttr else host
+        entries.removeAll { it.domain == domain && it.name == name }
+        val expired = parts.drop(1).any { it.lowercase() == "max-age=0" } || value.isEmpty() || value == "EXPIRED"
+        if (!expired) entries += Entry(domain, domainAttr == null, name, value)
+    }
+
+    /** Cookie header for [url]: the web view's cookies, with newer ones from this chain on top. */
+    fun headerFor(url: String, base: String?): String {
+        val host = ZeppClient.hostOf(url).lowercase()
+        val map = linkedMapOf<String, String>()
+        base?.split(";")?.forEach { c ->
+            val i = c.indexOf('=')
+            if (i > 0) map[c.substring(0, i).trim()] = c.substring(i + 1).trim()
+        }
+        entries.filter { if (it.hostOnly) host == it.domain else host == it.domain || host.endsWith(".${it.domain}") }
+            .forEach { map[it.name] = it.value }
+        return map.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
 }
 
 data class HttpResponse(val status: Int, val headers: Map<String, String>, val body: String)
@@ -427,7 +529,7 @@ class UrlConnectionTransport(private val timeoutMs: Int = 30_000) : HttpTranspor
             val outHeaders = conn.headerFields
                 .filterKeys { it != null }
                 .mapKeys { it.key.lowercase() }
-                .mapValues { it.value.joinToString(",") }
+                .mapValues { (k, v) -> v.joinToString(if (k == "set-cookie") "\n" else ",") }
             return HttpResponse(status, outHeaders, text)
         } finally {
             conn.disconnect()

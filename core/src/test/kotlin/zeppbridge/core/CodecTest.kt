@@ -221,4 +221,53 @@ class CodecTest {
         assertEquals("NEW", s?.appToken)
         assertEquals(null, ZeppClient(fake).refresh(ZeppSession("OLD", "1")))
     }
+
+    @Test
+    fun xiaomiCodeComesBackSilentlyAndStaysOnXiaomi() {
+        val seen = mutableListOf<Pair<String, String?>>()
+        val client = XiaomiClient.ZEPP_APP
+        val fake = object : HttpTransport {
+            override fun request(method: String, url: String, headers: Map<String, String>, body: String?, followRedirects: Boolean): HttpResponse {
+                seen += url to headers["cookie"]
+                return if (url.contains("/oauth2/authorize")) {
+                    assertTrue(url.contains("skip_confirm=true"))
+                    HttpResponse(302, mapOf("location" to "/fe/service/oauth2/sts?x=1", "set-cookie" to "sts=S1; Path=/; Domain=.xiaomi.com\nold=; Max-Age=0"), "")
+                } else {
+                    HttpResponse(302, mapOf("location" to client.redirect + "?code=C42&state=s"), "")
+                }
+            }
+        }
+        val code = ZeppClient(fake).xiaomiCodeSilently(client) { if (it.contains("account.xiaomi.com")) "passToken=P; userId=1" else null }
+        assertEquals("C42", code)
+        assertEquals(2, seen.size)
+        assertEquals("passToken=P; userId=1", seen[0].second)
+        assertEquals("passToken=P; userId=1; sts=S1", seen[1].second)
+        assertTrue(seen.all { ZeppClient.isXiaomiHost(it.first) })
+
+        val evil = object : HttpTransport {
+            override fun request(method: String, url: String, headers: Map<String, String>, body: String?, followRedirects: Boolean): HttpResponse =
+                HttpResponse(302, mapOf("location" to "https://example.com/steal"), "")
+        }
+        val calls = mutableListOf<String>()
+        val guarded = object : HttpTransport {
+            override fun request(method: String, url: String, headers: Map<String, String>, body: String?, followRedirects: Boolean): HttpResponse {
+                calls += url
+                return evil.request(method, url, headers, body, followRedirects)
+            }
+        }
+        assertEquals(null, ZeppClient(guarded).xiaomiCodeSilently(client) { "passToken=P" })
+        assertEquals(1, calls.size)
+        assertEquals(null, ZeppClient(object : HttpTransport {
+            override fun request(method: String, url: String, headers: Map<String, String>, body: String?, followRedirects: Boolean) =
+                HttpResponse(200, emptyMap(), "<html>login</html>")
+        }).xiaomiCodeSilently(client) { null })
+    }
+
+    @Test
+    fun loginDeviceIdIsOurOwn() {
+        val id = ZeppClient.newLoginDeviceId()
+        assertTrue(Regex("^([0-9A-F]{2}:){5}[0-9A-F]{2}$").matches(id), id)
+        assertTrue(id != ZeppClient.SHARED_DEVICE_ID)
+        assertEquals(2, id.substring(0, 2).toInt(16) and 0x03)
+    }
 }
