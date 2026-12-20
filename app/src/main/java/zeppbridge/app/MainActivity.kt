@@ -52,6 +52,7 @@ class MainActivity : ComponentActivity() {
                 runIo(if (thenSend) "サインインして送っています…" else "XiaomiのサインインをZeppに渡しています…", errorTitle = "Xiaomiでのサインインに失敗") {
                     val session = ZeppClient(log = ::logFromIo).loginWithXiaomiCode(xiaomiCode, client = client)
                     store.session = session
+                    store.loginRoute = "Xiaomi・${client.label}"
                     if (!thenSend) {
                         return@runIo if (client == XiaomiClient.ZEPP_LIFE) "サインインしました(ID ${session.userId})。"
                         else "サインインしました(${client.label}、ID ${session.userId})。\nZepp Lifeを開いて、サインインしたままか見てください。そのあと「昨日の分だけ送る(テスト)」を試してください。"
@@ -228,7 +229,7 @@ class MainActivity : ComponentActivity() {
         val zepp = if (session == null) "Zepp: 未サインイン" else if (session.appName == ZeppSession.ZEPP_LIFE_APP && !session.web)
             "Zepp: サインイン済み (ID ${session.userId} / Zepp Lifeとして。このままだとZepp Lifeと取り合いになるので、Xiaomiでサインインし直してください)" else "Zepp: サインイン済み (ID ${session.userId} / ${session.host} / ${if (session.web) "Webとして" else if (session.appName == ZeppSession.ZEPP_APP) "Zeppアプリとして" else "Zepp Lifeとして"})"
         val hc = if (!health.isAvailable()) "Health Connect: 使えません(インストールか更新が必要)" else "Health Connect: 使えます"
-        status.text = "$zepp\n$hc\n提供元: ${store.originPackage.ifBlank { "すべて" }}"
+        status.text = "$zepp" + (if (session != null && store.loginRoute.isNotBlank()) "\n入り方: ${store.loginRoute}" else "") + "\n$hc\n提供元: ${store.originPackage.ifBlank { "すべて" }}"
         autoButton.text = if (store.autoSync) "自動同期をオフにする(今はオン・6時間ごと)" else "自動同期をオンにする(今はオフ)"
         if (health.isAvailable()) {
             lifecycleScope.launch {
@@ -315,7 +316,7 @@ class MainActivity : ComponentActivity() {
                     val lines = ArrayList<String>()
                     val ok = SyncEngine(this) { lines += it; logFromIo(it) }.sync(listOf(day), force = true)
                     val sent = lines.any { it.startsWith("$day: 送りました") }
-                    val detail = "\n\n" + lines.joinToString("\n") + "\n\n(Zepp Bridge ${BuildInfo.version(this)})"
+                    val detail = "\n\n" + lines.joinToString("\n") + "\n\n(Zepp Bridge ${BuildInfo.version(this)} / サインイン: ${store.loginRoute.ifBlank { "不明" }})"
                     if (ok && sent) {
                         store.testPassed = true
                         "テスト送信が終わりました。Zepp Lifeで $day を開いて確かめてください。$detail"

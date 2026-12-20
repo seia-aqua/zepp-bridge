@@ -78,6 +78,11 @@ class Store(context: Context) {
         get() = prefs.getBoolean("test_passed", false)
         set(v) = prefs.edit().putBoolean("test_passed", v).apply()
 
+    /** Which sign-in route made the current session, for the status line and results. */
+    var loginRoute: String
+        get() = prefs.getString("login_route", "") ?: ""
+        set(v) = prefs.edit().putString("login_route", v).apply()
+
     var lastStatus: String
         get() = prefs.getString("last_status", "") ?: ""
         set(v) = prefs.edit().putString("last_status", v).apply()
