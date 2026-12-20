@@ -29,6 +29,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var logView: TextView
     private lateinit var autoButton: Button
     private var lastAnalysis: String = ""
+    private var sendAfterLogin = false
 
     private val permissionLauncher = registerForActivityResult(
         PermissionController.createRequestPermissionResultContract(),
@@ -42,13 +43,26 @@ class MainActivity : ComponentActivity() {
         val xiaomiCode = data?.getStringExtra(WebLoginActivity.EXTRA_XIAOMI_CODE)
         val token = data?.getStringExtra(WebLoginActivity.EXTRA_TOKEN)
         when {
-            xiaomiCode != null -> runIo("XiaomiのサインインをZeppに渡しています…", errorTitle = "Xiaomiでのサインインに失敗") {
-                val session = ZeppClient(log = ::logFromIo).loginWithXiaomiCode(xiaomiCode)
-                store.session = session
-                "サインインしました(ID ${session.userId})。"
+            xiaomiCode != null -> {
+                val thenSend = sendAfterLogin
+                sendAfterLogin = false
+                runIo(if (thenSend) "サインインして送っています…" else "XiaomiのサインインをZeppに渡しています…", errorTitle = "Xiaomiでのサインインに失敗") {
+                    val session = ZeppClient(log = ::logFromIo).loginWithXiaomiCode(xiaomiCode)
+                    store.session = session
+                    if (!thenSend) return@runIo "サインインしました(ID ${session.userId})。"
+                    val lines = ArrayList<String>()
+                    val engine = SyncEngine(this) { lines += it; logFromIo(it) }
+                    val ok = engine.sync(engine.lastDays())
+                    val sent = lines.any { it.contains(": 送りました") }
+                    if (ok && sent) store.testPassed = true
+                    (if (ok) "送り終わりました。" else "一部うまくいきませんでした。") +
+                        "\nZepp Lifeを開いてサインインし直すと、送った分が表示されます(このアプリのサインインはそこで切れます)。\n\n" +
+                        lines.joinToString("\n")
+                }
             }
             token != null -> finishWebLogin(token, data.getStringExtra(WebLoginActivity.EXTRA_USER_ID))
             else -> {
+                sendAfterLogin = false
                 val why = data?.getStringExtra(WebLoginActivity.EXTRA_ERROR) ?: "サインインの画面が途中で閉じられました。"
                 showError("サインインできませんでした", why)
             }
@@ -116,11 +130,14 @@ class MainActivity : ComponentActivity() {
 
         section("1. Zepp Lifeにサインイン")
         col.addView(TextView(this).apply {
-            text = "Zeppはアプリでのサインインを1か所にしか許さないので、下の3つのボタンでサインインするとZepp Lifeが切れます。" +
-                "一番上の「Zeppのページで」はWebとしてのサインインなので、Zepp Lifeと同時に使えるはずです(試験中)。"
+            text = "Zeppは同時に1か所しかサインインできません。ここでサインインするとZepp Lifeが切れ、Zepp Lifeでサインインするとここが切れます。" +
+                "「サインインして送る」で送ったあと、Zepp Lifeでサインインし直すと、送った分がZepp Lifeに出ます。"
         })
-        button("Zeppのページでサインイン(Zepp Lifeと同時に使える見込み)") { webLoginLauncher.launch(WebLoginActivity.intent(this, WebLoginActivity.MODE_ZEPP)) }
-        button("Xiaomiアカウントでサインイン(Zepp Lifeが切れる)") { webLoginLauncher.launch(WebLoginActivity.intent(this, WebLoginActivity.MODE_XIAOMI)) }
+        button("Xiaomiでサインインして送る(直近の日数ぶん)") {
+            sendAfterLogin = true
+            webLoginLauncher.launch(WebLoginActivity.intent(this, WebLoginActivity.MODE_XIAOMI))
+        }
+        button("Xiaomiアカウントでサインインだけする") { webLoginLauncher.launch(WebLoginActivity.intent(this, WebLoginActivity.MODE_XIAOMI)) }
         button("Googleで入る(Chromeを使う)") { showGoogleSteps() }
         button("Zeppのメールか電話番号でサインイン(Zepp Lifeが切れる)") { showPasswordLogin() }
         button("サインアウト") {

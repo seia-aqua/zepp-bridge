@@ -22,7 +22,7 @@ import zeppbridge.core.ZeppClient
  *
  * - MODE_XIAOMI: Xiaomi's own OAuth page for Zepp Life. Xiaomi sends the page to
  *   [ZeppClient.XIAOMI_REDIRECT] with ?code=..., which is caught here and handed back.
- * - MODE_ZEPP: Zepp's web page; the token cookie it sets is handed back.
+ * - MODE_ZEPP: removed. Zepp's web page led to its account-management page.
  *
  * Google refuses sign-in inside an app's web view, so Google accounts use the Chrome route instead.
  */
@@ -35,7 +35,14 @@ class WebLoginActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_ZEPP
+        mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_XIAOMI
+        if (mode != MODE_XIAOMI) {
+            // The Zepp web route opened Zepp's account-management page (erase data, delete account).
+            // It is removed; only Xiaomi's own sign-in page is ever shown here.
+            setResult(RESULT_CANCELED, Intent().putExtra(EXTRA_ERROR, "この入り方は使えなくなりました。"))
+            finish()
+            return
+        }
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         hintView = TextView(this).apply {
             text = if (mode == MODE_XIAOMI) {
@@ -62,11 +69,23 @@ class WebLoginActivity : Activity() {
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
         web.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                handleUrl(request.url.toString())
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val url = request.url.toString()
+                if (handleUrl(url)) return true
+                if (!isAllowed(request.url)) {
+                    hintView.text = "Xiaomiのサインイン以外のページは開きません(${request.url.host})。"
+                    return true
+                }
+                return false
+            }
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                if (handleUrl(url)) view.stopLoading()
+                if (handleUrl(url)) {
+                    view.stopLoading()
+                } else if (!isAllowed(Uri.parse(url))) {
+                    view.stopLoading()
+                    fail("Xiaomiのサインイン以外のページに進みそうになったので止めました(${Uri.parse(url).host})。")
+                }
             }
 
             override fun onPageFinished(view: WebView, url: String) {
@@ -85,7 +104,15 @@ class WebLoginActivity : Activity() {
         root.addView(web, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         root.padForSystemBars()
         setContentView(root)
-        web.loadUrl(if (mode == MODE_XIAOMI) ZeppClient.XIAOMI_AUTHORIZE_URL else ZEPP_START_URL)
+        web.loadUrl(ZeppClient.XIAOMI_AUTHORIZE_URL)
+    }
+
+    /** Only Xiaomi's sign-in pages may load here; never Zepp's account pages. */
+    private fun isAllowed(uri: Uri): Boolean {
+        if (uri.scheme != "https") return false
+        val host = uri.host ?: return false
+        return host == "account.xiaomi.com" || host.endsWith(".account.xiaomi.com") ||
+            host.endsWith(".xiaomi.com") || host.endsWith(".mi.com")
     }
 
     /** Returns true when the URL was ours to handle (the page should not load it). */
@@ -153,7 +180,6 @@ class WebLoginActivity : Activity() {
     }
 
     companion object {
-        const val ZEPP_START_URL = "https://user.huami.com/privacy2/index.html"
         val COOKIE_HOSTS = listOf("https://user.huami.com", "https://huami.com", "https://user.zepp.com", "https://zepp.com")
         const val EXTRA_MODE = "mode"
         const val MODE_XIAOMI = "xiaomi"
