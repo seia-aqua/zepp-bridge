@@ -68,6 +68,11 @@ data class EncodeOptions(
     val sleepInMinuteData: Boolean = true,
     /** Daily step goal written into the summary. */
     val stepGoal: Int = 8000,
+    /**
+     * Fill heart-rate gaps during sleep from the nearest readings. A real band measures every
+     * minute at night; Health Connect often has a reading only every few minutes.
+     */
+    val fillSleepHeartRate: Boolean = true,
     /** Pseudo device id (16 hex chars) this app uses as the data source. */
     val deviceId: String = "0000000000000000",
 )

@@ -31,6 +31,8 @@ data class DayReport(
     /** summary.slp and summary.stp without the stage lists. */
     val slpText: String = "",
     val stpText: String = "",
+    /** summary.v and data[0]'s did/src/tz, to compare where the day says it came from. */
+    val metaText: String = "",
 )
 
 object Analysis {
@@ -110,6 +112,18 @@ object Analysis {
             intensityByKindAwake = intAwake,
             slpText = slp?.filterKeys { it != "stage" }?.let { JsonObject(it).toString() } ?: "",
             stpText = stp?.filterKeys { it != "stage" }?.let { JsonObject(it).toString() } ?: "",
+            metaText = buildString {
+                append("v=").append(summary?.get("v")?.toString() ?: "-")
+                val d0 = (day["data"] as? JsonArray)?.firstOrNull() as? JsonObject
+                if (d0 != null) {
+                    append(" did=").append(d0["did"]?.toString()?.let { if (it.length > 8) it.take(5) + "…" else it } ?: "-")
+                    append(" src=").append(d0["src"]?.toString() ?: "-")
+                    append(" tz=").append(d0["tz"]?.toString() ?: "-")
+                }
+                append(" source=").append(day["source"]?.toString() ?: "-")
+                append(" type=").append(day["type"]?.toString() ?: "-")
+                append(" 項目=").append(day.keys.joinToString("/"))
+            },
         )
     }
 
@@ -136,6 +150,7 @@ object Analysis {
                 }
             }
             appendLine("  summaryの項目: ${r.summaryKeys.joinToString()}")
+            if (r.metaText.isNotEmpty()) appendLine("  出どころ: ${r.metaText}")
             if (r.slpText.isNotEmpty()) appendLine("  slp: ${r.slpText.take(400)}")
             if (r.stpText.isNotEmpty()) appendLine("  stp: ${r.stpText.take(300)}")
         }

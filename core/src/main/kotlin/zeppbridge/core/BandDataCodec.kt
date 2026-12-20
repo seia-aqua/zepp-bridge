@@ -65,18 +65,26 @@ object BandDataCodec {
         return out
     }
 
+    /**
+     * Per-minute [kind, intensity, steps]. Intensities follow what a real band wrote on the user's
+     * own nights (Dec 2026 analysis): asleep minutes are mostly 0 with an occasional small
+     * movement in light sleep, awake minutes at night and idle daytime minutes vary around 10-30.
+     * A flat value all night was not shown as sleep by Zepp Life.
+     */
     fun encodeMinuteData(day: DayInput, options: EncodeOptions): ByteArray {
         val bytes = ByteArray(DayInput.MINUTES_PER_DAY * 3)
         val sleep = if (options.sleepInMinuteData) sleepTypePerMinute(day) else arrayOfNulls(DayInput.MINUTES_PER_DAY)
         for (m in 0 until DayInput.MINUTES_PER_DAY) {
             val steps = day.stepsPerMinute[m].coerceIn(0, 255)
+            val wobble = (m * 37 + day.date.dayOfYear * 11) % 97 // fixed pseudo-random 0..96
             val (kind, intensity) = when {
                 steps > 0 -> KIND_ACTIVITY to min(255, 30 + steps)
                 sleep[m] == SleepStageType.DEEP -> KIND_SLEEP to 0
-                sleep[m] == SleepStageType.LIGHT || sleep[m] == SleepStageType.REM -> KIND_SLEEP to 8
-                sleep[m] == SleepStageType.AWAKE -> KIND_IDLE to 20
+                sleep[m] == SleepStageType.REM -> KIND_SLEEP to (if (wobble < 4) 3 + wobble else 0)
+                sleep[m] == SleepStageType.LIGHT -> KIND_SLEEP to (if (wobble < 14) 4 + wobble else 0)
+                sleep[m] == SleepStageType.AWAKE -> KIND_IDLE to 8 + wobble % 25
                 m >= day.firstFutureMinute -> KIND_FUTURE to 0
-                else -> KIND_IDLE to 0
+                else -> KIND_IDLE to (if (wobble < 25) 0 else 5 + wobble % 26)
             }
             bytes[m * 3] = kind.toByte()
             bytes[m * 3 + 1] = intensity.toByte()
@@ -85,13 +93,40 @@ object BandDataCodec {
         return bytes
     }
 
-    fun encodeHeartRate(day: DayInput): ByteArray {
+    fun encodeHeartRate(day: DayInput, options: EncodeOptions = EncodeOptions()): ByteArray {
+        val hr = if (options.fillSleepHeartRate) sleepFilledHeartRate(day) else day.heartRatePerMinute
         val bytes = ByteArray(DayInput.MINUTES_PER_DAY)
         for (m in 0 until DayInput.MINUTES_PER_DAY) {
-            val bpm = day.heartRatePerMinute[m]
+            val bpm = hr[m]
             bytes[m] = (if (bpm in 25..250) bpm else HR_NONE).toByte()
         }
         return bytes
+    }
+
+    /**
+     * Heart rate with gaps inside sleep filled: straight line between the readings on either side
+     * when both are within [maxGap] minutes, otherwise the nearer reading if within [maxGap].
+     */
+    fun sleepFilledHeartRate(day: DayInput, maxGap: Int = 60): IntArray {
+        val src = day.heartRatePerMinute
+        val out = src.copyOf()
+        val sleep = sleepTypePerMinute(day)
+        for (m in 0 until DayInput.MINUTES_PER_DAY) {
+            if (sleep[m] == null || src[m] > 0) continue
+            var p = m - 1
+            while (p >= 0 && m - p <= maxGap && src[p] <= 0) p--
+            var n = m + 1
+            while (n < DayInput.MINUTES_PER_DAY && n - m <= maxGap && src[n] <= 0) n++
+            val hasP = p >= 0 && m - p <= maxGap && src[p] > 0
+            val hasN = n < DayInput.MINUTES_PER_DAY && n - m <= maxGap && src[n] > 0
+            out[m] = when {
+                hasP && hasN -> Math.round(src[p] + (src[n] - src[p]) * (m - p).toDouble() / (n - p)).toInt()
+                hasP -> src[p]
+                hasN -> src[n]
+                else -> 0
+            }
+        }
+        return out
     }
 
     /** summary.slp for the sleep that ends on this day. */
@@ -144,6 +179,8 @@ object BandDataCodec {
             put("dt", rem)
             put("rhr", day.restingHeartRate)
             put("ss", 0)
+            put("supNap", true)
+            put("supRem", true)
             put("stage", stageJson)
         }
     }
@@ -172,7 +209,7 @@ object BandDataCodec {
         val b64 = Base64.getEncoder()
         val array = buildJsonArray {
             addJsonObject {
-                put("data_hr", b64.encodeToString(encodeHeartRate(day)))
+                put("data_hr", b64.encodeToString(encodeHeartRate(day, options)))
                 put("date", day.date.toString())
                 putJsonArray("data") {
                     addJsonObject {

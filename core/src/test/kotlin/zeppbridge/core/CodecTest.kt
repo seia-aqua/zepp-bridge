@@ -270,4 +270,34 @@ class CodecTest {
         assertTrue(id != ZeppClient.SHARED_DEVICE_ID)
         assertEquals(2, id.substring(0, 2).toInt(16) and 0x03)
     }
+
+    @Test
+    fun sleepMinutesLookLikeARealBandNight() {
+        val d = LocalDate.of(2026, 12, 19)
+        val mid = d.atStartOfDay(tokyo).toEpochSecond()
+        val hr = IntArray(1440)
+        hr[60] = 60; hr[90] = 70 // readings at 01:00 and 01:30 only
+        val day = DayInput(d, 32400, mid, heartRatePerMinute = hr,
+            sleepSessions = listOf(SleepSession(mid, mid + 4 * 3600, listOf(
+                SleepStage(mid, mid + 2 * 3600, SleepStageType.LIGHT),
+                SleepStage(mid + 2 * 3600, mid + 3 * 3600, SleepStageType.DEEP),
+                SleepStage(mid + 3 * 3600, mid + 4 * 3600, SleepStageType.AWAKE)))))
+        val bytes = BandDataCodec.encodeMinuteData(day, EncodeOptions())
+        val lightInt = (0 until 120).map { bytes[it * 3 + 1].toInt() and 0xFF }
+        assertTrue(lightInt.count { it == 0 } > 90, "light sleep mostly still")
+        assertTrue(lightInt.any { it > 0 }, "light sleep moves now and then")
+        assertTrue((120 until 180).all { bytes[it * 3 + 1].toInt() == 0 && (bytes[it * 3].toInt() and 0xFF) == 0x78 })
+        val awake = (180 until 240).map { bytes[it * 3 + 1].toInt() and 0xFF }
+        assertTrue(awake.toSet().size > 5 && awake.all { it in 8..32 })
+        val filled = BandDataCodec.sleepFilledHeartRate(day)
+        assertEquals(65, filled[75])
+        assertEquals(60, filled[20])
+        assertEquals(70, filled[140])
+        assertEquals(0, filled[200], "no reading within an hour")
+        assertEquals(0, filled[300], "not asleep")
+        val noFill = BandDataCodec.encodeHeartRate(day, EncodeOptions(fillSleepHeartRate = false))
+        assertEquals(0xFE, noFill[75].toInt() and 0xFF)
+        val slp = BandDataCodec.sleepSummary(day)
+        assertEquals("true", slp["supRem"]!!.jsonPrimitive.content)
+    }
 }
