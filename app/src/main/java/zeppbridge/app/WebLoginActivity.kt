@@ -176,20 +176,25 @@ object TokenParsing {
         return raw.substring(1, raw.length - 1).replace("\\\"", "\"").replace("\\\\", "\\")
     }
 
+    private val cookieField = Regex("\"c\":\"([^\"]*)\"")
+    private val tokenRe = Regex(""""?(?:app_token|apptoken|appToken)"?\s*[:=]\s*"?([A-Za-z0-9_\-.~+/=]{20,})""")
+    private val uidRe = Regex(""""?(?:user_id|userid|userId|uid)"?\s*[:=]\s*"?(\d{5,})""")
+    private val keyRe = Regex(""""([A-Za-z0-9_\-.:]{2,60})":""")
+
     /** Finds an app token (and user id) anywhere in a text such as cookies or stored JSON. */
     fun fromAnyText(text: String): Pair<String, String?>? {
-        fromCookies(Regex("\"c\":\"([^\"]*)\"").find(text)?.groupValues?.get(1) ?: "")?.let { return it }
+        fromCookies(cookieField.find(text)?.groupValues?.get(1) ?: "")?.let { return it }
         val flat = text.replace("\\\"", "\"").replace("\\", "")
-        val token = Regex("\"?(?:app_token|apptoken|appToken)\"?\s*[:=]\s*\"?([A-Za-z0-9_\-.~+/=]{20,})").find(flat)?.groupValues?.get(1) ?: return null
-        val uid = Regex("\"?(?:user_id|userid|userId|uid)\"?\s*[:=]\s*\"?(\\d{5,})").find(flat)?.groupValues?.get(1)
+        val token = tokenRe.find(flat)?.groupValues?.get(1) ?: return null
+        val uid = uidRe.find(flat)?.groupValues?.get(1)
         return token to uid
     }
 
     /** Cookie and storage names only, for a diagnosis line. */
     fun storageNames(text: String): String {
-        val cookies = Regex("\"c\":\"([^\"]*)\"").find(text)?.groupValues?.get(1).orEmpty()
+        val cookies = cookieField.find(text)?.groupValues?.get(1).orEmpty()
             .split(';').map { it.trim().substringBefore('=') }.filter { it.isNotBlank() }
-        val keys = Regex("\"([A-Za-z0-9_\-.:]{2,60})\":").findAll(text).map { it.groupValues[1] }
+        val keys = keyRe.findAll(text).map { it.groupValues[1] }
             .filter { it != "c" && it != "l" && it != "s" }.toList()
         return (cookies + keys).distinct().take(25).joinToString()
     }
