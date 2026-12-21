@@ -146,14 +146,19 @@ class SyncEngine(context: Context, private val log: (String) -> Unit) {
         while (true) {
             try {
                 val now = java.time.Instant.now()
-                val from = LocalDate.now(zone).minusDays(store.daysBack.toLong()).atStartOfDay(zone).toInstant()
-                val health = this.health.readWeights(from, now, "")
-                if (health.isEmpty()) {
-                    log("体重: Health Connectに直近${store.daysBack}日の記録はありません。")
-                    return true
-                }
                 val zeppRecords = zepp.readWeightRecords(session, 0, now.epochSecond + 60)
                 val zeppTimes = zeppRecords.mapNotNull { (it["generatedTime"] as? JsonPrimitive)?.content?.toLongOrNull() }
+                // Reach back to the newest weighing Zepp has (up to 90 days), so a gap is filled.
+                val recent = LocalDate.now(zone).minusDays(store.daysBack.toLong()).atStartOfDay(zone).toInstant()
+                val oldest = now.minusSeconds(90L * 86_400)
+                val newestZepp = zeppTimes.maxOrNull()?.let { java.time.Instant.ofEpochSecond(it).minusSeconds(3600) }
+                val from = listOfNotNull(recent, newestZepp?.coerceAtLeast(oldest) ?: oldest.takeIf { zeppTimes.isEmpty() }).minOrNull() ?: recent
+                val fmtDay = DateTimeFormatter.ofPattern("M/d").withZone(zone)
+                val health = this.health.readWeights(from, now, "")
+                if (health.isEmpty()) {
+                    log("体重: Health Connectに ${fmtDay.format(from)} 以降の体重の記録はありません(Zeppの最新は ${newestZepp?.let { fmtDay.format(it.plusSeconds(3600)) } ?: "なし"})。")
+                    return true
+                }
                 val todo = Weights.missing(health, zeppTimes)
                 if (todo.isEmpty()) {
                     log("体重: 新しい記録はありません(Health Connectの ${health.size} 件はZeppにあります)。")
