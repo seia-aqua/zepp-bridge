@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
+import androidx.health.connect.client.records.BodyFatRecord
+import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.records.DistanceRecord
 import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.Record
@@ -20,6 +22,7 @@ import zeppbridge.core.Sample
 import zeppbridge.core.SleepSession
 import zeppbridge.core.SleepStage
 import zeppbridge.core.SleepStageType
+import zeppbridge.core.WeightEntry
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -75,6 +78,29 @@ class HealthReader(private val context: Context) {
         return readAll(DistanceRecord::class, start, end, origins).map { Triple(it.startTime, it.endTime, it.distance.inMeters) }
     }
 
+    /**
+     * Weighings between [start] and [end]. With [originPackage] blank, takes openScale's when there
+     * are any, otherwise every app's except Health Sync (which may copy weights back in).
+     */
+    suspend fun readWeights(start: Instant, end: Instant, originPackage: String): List<WeightEntry> {
+        val all = readAll(WeightRecord::class, start, end, emptySet())
+        val chosen = when {
+            originPackage.isNotBlank() -> all.filter { it.metadata.dataOrigin.packageName == originPackage }
+            all.any { "openscale" in it.metadata.dataOrigin.packageName } ->
+                all.filter { "openscale" in it.metadata.dataOrigin.packageName }
+            else -> all.filter { it.metadata.dataOrigin.packageName != Store.HEALTH_SYNC }
+        }
+        val fat = runCatching { readAll(BodyFatRecord::class, start.minusSeconds(600), end.plusSeconds(600), emptySet()) }
+            .getOrDefault(emptyList())
+        return chosen.map { w ->
+            val t = w.time.epochSecond
+            val f = fat.filter { it.metadata.dataOrigin.packageName == w.metadata.dataOrigin.packageName }
+                .minByOrNull { kotlin.math.abs(it.time.epochSecond - t) }
+                ?.takeIf { kotlin.math.abs(it.time.epochSecond - t) <= 120 }
+            WeightEntry(t, w.weight.inKilograms, f?.percentage?.value, w.metadata.dataOrigin.packageName)
+        }
+    }
+
     /** Which apps wrote data in the last week, with a record count, so the person can pick the source. */
     suspend fun recentOrigins(zone: ZoneId): Map<String, Int> {
         val end = Instant.now()
@@ -82,7 +108,8 @@ class HealthReader(private val context: Context) {
         val counts = sortedMapOf<String, Int>()
         val records: List<Record> = readAll(StepsRecord::class, start, end, emptySet()) +
             readAll(SleepSessionRecord::class, start, end, emptySet()) +
-            readAll(HeartRateRecord::class, start, end, emptySet())
+            readAll(HeartRateRecord::class, start, end, emptySet()) +
+            runCatching { readAll(WeightRecord::class, start, end, emptySet()) }.getOrDefault(emptyList())
         for (r in records) {
             val pkg = r.metadata.dataOrigin.packageName
             counts[pkg] = (counts[pkg] ?: 0) + 1
@@ -127,6 +154,8 @@ class HealthReader(private val context: Context) {
             HealthPermission.getReadPermission(HeartRateRecord::class),
             HealthPermission.getReadPermission(RestingHeartRateRecord::class),
             HealthPermission.getReadPermission(SleepSessionRecord::class),
+            HealthPermission.getReadPermission(WeightRecord::class),
+            HealthPermission.getReadPermission(BodyFatRecord::class),
         )
     }
 }

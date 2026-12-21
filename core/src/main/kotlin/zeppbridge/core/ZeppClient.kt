@@ -331,18 +331,34 @@ class ZeppClient(
     }
 
     /** Weight records (newest first), as (epoch second, kg). Read only, to show what the account holds. */
-    fun readWeights(session: ZeppSession, fromSec: Long, toSec: Long): List<Pair<Long, Double>> {
-        val url = "https://${session.host}/users/${enc(session.userId)}/members/-1/weightRecords" +
-            "?fromTime=$fromSec&toTime=$toSec&limit=200&isForward=0"
-        val res = http.request("GET", url, sessionHeaders(session))
-        checkAuth(res)
-        val items = parseObject(res.body)?.get("items") as? JsonArray ?: return emptyList()
-        return items.mapNotNull { e ->
-            val o = e as? JsonObject ?: return@mapNotNull null
+    fun readWeights(session: ZeppSession, fromSec: Long, toSec: Long): List<Pair<Long, Double>> =
+        readWeightRecords(session, fromSec, toSec).mapNotNull { o ->
             val t = (o["generatedTime"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: return@mapNotNull null
             val w = ((o["summary"] as? JsonObject)?.get("weight") as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull() ?: return@mapNotNull null
             t to w
         }
+
+    /** Weight records as Zepp stores them, newest first. */
+    fun readWeightRecords(session: ZeppSession, fromSec: Long, toSec: Long): List<JsonObject> {
+        val url = "https://${session.host}/users/${enc(session.userId)}/members/-1/weightRecords" +
+            "?fromTime=$fromSec&toTime=$toSec&limit=200&isForward=0"
+        val res = http.request("GET", url, sessionHeaders(session))
+        checkAuth(res)
+        return Weights.items(parseObject(res.body))
+    }
+
+    /** Adds weighings to Zepp Life's weight records. */
+    fun addWeights(session: ZeppSession, entries: List<WeightEntry>, source: WeightSource): String {
+        if (entries.isEmpty()) return ""
+        val res = http.request(
+            method = "POST",
+            url = "https://${session.host}/users/${enc(session.userId)}/members/-1/weightRecords",
+            headers = sessionHeaders(session) + ("content-type" to "application/json"),
+            body = Weights.body(session.userId, entries, source),
+        )
+        checkAuth(res)
+        if (res.status != 200) throw ZeppException("Zeppが体重を受け付けませんでした(HTTP ${res.status}: ${res.body.take(200)})", res.status)
+        return res.body.take(200)
     }
 
     /** Uploads one day. Returns the server's answer as text. */

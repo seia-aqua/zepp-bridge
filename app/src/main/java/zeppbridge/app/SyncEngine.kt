@@ -15,6 +15,7 @@ import zeppbridge.core.XiaomiClient
 import zeppbridge.core.ZeppClient
 import zeppbridge.core.ZeppException
 import zeppbridge.core.ZeppSession
+import zeppbridge.core.Weights
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -128,7 +129,58 @@ class SyncEngine(context: Context, private val log: (String) -> Unit) {
                 i++
             }
         }
+        if (store.sendWeights) allOk = syncWeights() && allOk
         return allOk
+    }
+
+    /** Sends weighings even when the setting is off (the button). */
+    suspend fun syncWeightsNow(): Boolean = syncWeights()
+
+    /**
+     * Sends the weighings of the last days that Zepp Life does not have yet. Zepp's own records are
+     * read first, so a weighing already there (from the Zepp scale itself) is not added twice.
+     */
+    private suspend fun syncWeights(): Boolean {
+        var session = store.session ?: run { log("体重: Zeppにサインインしていません。"); return false }
+        var retried = false
+        while (true) {
+            try {
+                val now = java.time.Instant.now()
+                val from = LocalDate.now(zone).minusDays(store.daysBack.toLong()).atStartOfDay(zone).toInstant()
+                val health = this.health.readWeights(from, now, "")
+                if (health.isEmpty()) {
+                    log("体重: Health Connectに直近${store.daysBack}日の記録はありません。")
+                    return true
+                }
+                val zeppRecords = zepp.readWeightRecords(session, 0, now.epochSecond + 60)
+                val zeppTimes = zeppRecords.mapNotNull { (it["generatedTime"] as? JsonPrimitive)?.content?.toLongOrNull() }
+                val todo = Weights.missing(health, zeppTimes)
+                if (todo.isEmpty()) {
+                    log("体重: 新しい記録はありません(Health Connectの ${health.size} 件はZeppにあります)。")
+                    return true
+                }
+                val source = Weights.sourceFrom(zeppRecords, store.deviceId)
+                val fmt = DateTimeFormatter.ofPattern("M/d HH:mm").withZone(zone)
+                log("体重: ${todo.size} 件を送ります(" + todo.joinToString {
+                    "${fmt.format(java.time.Instant.ofEpochSecond(it.timeSec))} ${"%.1f".format(it.kg)}kg" +
+                        (it.fatPercent?.let { f -> " 体脂肪${"%.1f".format(f)}%" } ?: "")
+                } + "、提供元 ${todo.map { it.origin }.distinct().joinToString()})。")
+                val answer = zepp.addWeights(session, todo, source)
+                val after = zepp.readWeightRecords(session, 0, now.epochSecond + 60)
+                    .mapNotNull { (it["generatedTime"] as? JsonPrimitive)?.content?.toLongOrNull() }
+                val landed = todo.count { w -> after.any { kotlin.math.abs(it - w.timeSec) <= 60 } }
+                log("体重: 送りました(Zeppの返事: ${answer.ifBlank { "空" }})。読み直すと $landed / ${todo.size} 件ありました。")
+                return landed == todo.size
+            } catch (e: ZeppException) {
+                log("体重: ${e.message}")
+                if (!e.tokenExpired || retried) return false
+                retried = true
+                session = zepp.refresh(session)?.also { store.session = it } ?: silentRelogin() ?: return false
+            } catch (e: SecurityException) {
+                log("体重: Health Connectの体重の読み取りが許可されていません。「読み取りを許可する」を押してください。")
+                return false
+            }
+        }
     }
 
     /** Reads what Zepp holds for recent days and explains it, to check the guessed parts. */

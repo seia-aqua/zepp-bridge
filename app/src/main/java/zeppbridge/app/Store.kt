@@ -97,6 +97,11 @@ class Store(context: Context) {
             return id
         }
 
+    /** Send weighings from Health Connect (openScale) to Zepp Life's weight records. */
+    var sendWeights: Boolean
+        get() = prefs.getBoolean("send_weights", true)
+        set(v) = prefs.edit().putBoolean("send_weights", v).apply()
+
     var lastStatus: String
         get() = prefs.getString("last_status", "") ?: ""
         set(v) = prefs.edit().putString("last_status", v).apply()

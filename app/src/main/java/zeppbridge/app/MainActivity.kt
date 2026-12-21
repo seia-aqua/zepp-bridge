@@ -184,6 +184,15 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        button("体重だけ送る(直近の日数ぶん)") {
+            runIo("体重を送っています…") {
+                val lines = ArrayList<String>()
+                val engine = SyncEngine(this) { lines += it; logFromIo(it) }
+                val head = if (engine.syncWeightsNow()) "体重の送信が終わりました。" else "体重の送信がうまくいきませんでした。"
+                head + "\nZepp Lifeの体重の画面で確かめてください。\n\n" + lines.joinToString("\n")
+            }
+        }
+
         section("設定")
         val origin = labeled(col, "読み取る提供元(パッケージ名、空欄なら全部)", store.originPackage)
         val days = labeled(col, "さかのぼる日数(1〜7)", store.daysBack.toString(), InputType.TYPE_CLASS_NUMBER)
@@ -195,6 +204,11 @@ class MainActivity : ComponentActivity() {
             isChecked = store.sleepInMinuteData
             col.addView(this)
         }
+        val weightsBox = CheckBox(this).apply {
+            text = "体重も送る(Health ConnectのopenScaleの記録)"
+            isChecked = store.sendWeights
+            col.addView(this)
+        }
         button("設定を保存") {
             store.originPackage = origin.text.toString()
             store.daysBack = days.text.toString().toIntOrNull() ?: 3
@@ -202,6 +216,7 @@ class MainActivity : ComponentActivity() {
             store.strideCm = stride.text.toString().toIntOrNull() ?: 0
             store.hostOverride = host.text.toString()
             store.sleepInMinuteData = sleepMinutes.isChecked
+            store.sendWeights = weightsBox.isChecked
             log("設定を保存しました。")
             refreshStatus()
         }
