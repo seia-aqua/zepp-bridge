@@ -46,19 +46,36 @@ data class DayInput(
 ) {
     val totalSteps: Int get() = stepsPerMinute.sum()
 
-    /** The main sleep that ends on this day, which Zepp files under this date. */
+    /**
+     * The night that ends on this day, which Zepp files under this date. Huawei Health can split
+     * one night into pieces when the person wakes for a while; pieces ending on this day that
+     * follow each other within [NIGHT_GAP_SEC] are joined, with no stage over the gap.
+     */
     val mainSleep: SleepSession?
         get() {
             val dayStart = midnightEpochSec
             val dayEnd = midnightEpochSec + SECONDS_PER_DAY
-            return sleepSessions
-                .filter { it.endSec in dayStart until dayEnd }
-                .maxByOrNull { it.durationSec }
+            val ending = sleepSessions.filter { it.endSec in dayStart until dayEnd }.sortedBy { it.startSec }
+            val longest = ending.maxByOrNull { it.durationSec } ?: return null
+            val i = ending.indexOf(longest)
+            var from = i
+            while (from > 0 && ending[from].startSec - ending[from - 1].endSec <= NIGHT_GAP_SEC) from--
+            var to = i
+            while (to < ending.size - 1 && ending[to + 1].startSec - ending[to].endSec <= NIGHT_GAP_SEC) to++
+            if (from == to) return longest
+            val parts = ending.subList(from, to + 1)
+            return SleepSession(
+                startSec = parts.first().startSec,
+                endSec = parts.maxOf { it.endSec },
+                stages = parts.flatMap { p -> p.stages.ifEmpty { listOf(SleepStage(p.startSec, p.endSec, SleepStageType.LIGHT)) } },
+            )
         }
 
     companion object {
         const val MINUTES_PER_DAY = 1440
         const val SECONDS_PER_DAY = 86_400L
+        /** Longest wake between two pieces of one night. */
+        const val NIGHT_GAP_SEC = 3 * 3600L
     }
 }
 

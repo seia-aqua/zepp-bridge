@@ -300,4 +300,22 @@ class CodecTest {
         val slp = BandDataCodec.sleepSummary(day)
         assertEquals("true", slp["supRem"]!!.jsonPrimitive.content)
     }
+
+    @Test
+    fun aNightSplitInTwoIsSentAsOne() {
+        val d = LocalDate.of(2026, 12, 21)
+        val mid = d.atStartOfDay(tokyo).toEpochSecond()
+        val first = SleepSession(mid - 9 * 60, mid + 3 * 3600 + 48 * 60, listOf(SleepStage(mid - 9 * 60, mid + 3 * 3600 + 48 * 60, SleepStageType.LIGHT)))
+        val second = SleepSession(mid + 5 * 3600, mid + 8 * 3600, listOf(SleepStage(mid + 5 * 3600, mid + 8 * 3600, SleepStageType.DEEP)))
+        val nap = SleepSession(mid + 15 * 3600, mid + 15 * 3600 + 1800, emptyList())
+        val day = DayInput(d, 32400, mid, sleepSessions = listOf(second, nap, first))
+        val night = day.mainSleep!!
+        assertEquals(first.startSec, night.startSec)
+        assertEquals(second.endSec, night.endSec)
+        val slp = BandDataCodec.sleepSummary(day)
+        assertEquals(237, slp["lt"]!!.jsonPrimitive.int)
+        assertEquals(180, slp["dp"]!!.jsonPrimitive.int)
+        assertEquals(0, slp["wk"]!!.jsonPrimitive.int)
+        assertEquals(null, slp["ss"])
+    }
 }

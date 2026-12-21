@@ -178,7 +178,7 @@ object BandDataCodec {
             put("to", 0)
             put("dt", rem)
             put("rhr", day.restingHeartRate)
-            put("ss", 0)
+            // No "ss" (sleep score): Health Connect has none, and 0 showed as a score of 0.
             put("supNap", true)
             put("supRem", true)
             put("stage", stageJson)
